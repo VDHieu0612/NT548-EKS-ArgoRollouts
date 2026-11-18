@@ -22,3 +22,18 @@ output "ecr_repository_urls" {
   description = "Danh sách URL kho chứa Amazon ECR"
   value       = module.ecr.repository_urls
 }
+
+output "eks_cluster_name" {
+  description = "Tên cụm EKS"
+  value       = module.eks.cluster_name
+}
+
+output "eks_cluster_endpoint" {
+  description = "Endpoint kết nối API của cụm EKS"
+  value       = module.eks.cluster_endpoint
+}
+
+output "kubeconfig_command" {
+  description = "Lệnh cấu hình kubectl để kết nối vào EKS cluster"
+  value       = "aws eks update-kubeconfig --name ${module.eks.cluster_name} --region ${var.aws_region}"
+}
