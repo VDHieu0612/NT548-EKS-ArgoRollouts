@@ -7,9 +7,9 @@
 
 | STT | Họ và Tên | MSSV | Vai trò chính |
 |:---:|:---|:---:|:---|
-| 1 | **Võ Duy Hiếu (Leader)** | `23520498` | Quản lý dự án, CI/CD & Progressive Delivery Lead |
-| 2 | **Cam Hồng Mạnh** | `23520914` | Hạ tầng AWS EKS & IaC Terraform |
-| 3 | **Lê Đoàn Phúc Thanh** | `24520030` | Microservices Development & Containerization |
+| 1 | **Võ Duy Hiếu (Leader)** | `23520498` | Quản trị dự án & Hạ tầng AWS EKS (IaC Terraform) |
+| 2 | **Cam Hồng Mạnh** | `23520914` | CI/CD Pipeline (GitHub Actions) & Argo Rollouts |
+| 3 | **Lê Đoàn Phúc Thanh** | `24520030` | Containerization (Docker, ECR) & K8s Architecture |
 | 4 | **Hoàng Lê Nhật Minh** | `23520926` | Monitoring (Prometheus & Grafana) & Load Testing |
 
 Hệ thống triển khai Progressive Delivery (Canary + Blue-Green) tự động cho ứng dụng Microservices trên AWS EKS, tích hợp Argo Rollouts để phân phối traffic từng bước và Prometheus để giám sát + tự động rollback.
@@ -23,7 +23,7 @@ Developer
    │ git push
    ▼
 GitHub Actions (CI/CD)
-   ├─ Test (Jest / React)
+   ├─ Test (Jest / Unit Test)
    ├─ Build Docker image
    ├─ Push → Amazon ECR
    └─ Update k8s-manifests image tag
@@ -33,8 +33,8 @@ GitHub Actions (CI/CD)
    │              Amazon EKS Cluster              │
    │                                              │
    │   ┌──────────────┐   ┌──────────────────┐   │
-   │   │  Argo Rollouts│   │   Prometheus +   │   │
-   │   │  Controller   │◄──│   Grafana        │   │
+   │   │ Argo Rollouts│   │   Prometheus +   │   │
+   │   │ Controller   │◄──│   Grafana        │   │
    │   └──────┬───────┘   └──────────────────┘   │
    │          │                                   │
    │   ┌──────▼──────────────────────────────┐   │
@@ -53,15 +53,47 @@ GitHub Actions (CI/CD)
    │   │  └──────────────┴──────────┘        │   │
    │   └─────────────────────────────────────┘   │
    │                                              │
-   │          AWS ALB (Ingress Controller)         │
+   │          AWS ALB (Ingress Controller)        │
    └──────────────────────────────────────────────┘
               │
               ▼
-           Users
+            Users
 ```
 
 ---
 
+## Cấu trúc thư mục dự án
+
+```
+NT548-EKS-ArgoRollouts/
+├── app/                          # Ứng dụng Node.js (Do Phúc Thanh phụ trách)
+│   ├── src/                      # Source code (API Express, /metrics, /health)
+│   ├── Dockerfile                # Dockerfile đóng gói ứng dụng (multi-stage build)
+│   └── package.json
+│
+├── terraform/                    # Hạ tầng dưới dạng mã (IaC - Do Duy Hiếu phụ trách)
+│   ├── modules/
+│   │   ├── vpc/                  # Mạng VPC, Public/Private Subnets, NAT Gateway
+│   │   ├── ecr/                  # Amazon ECR Repository lưu trữ Docker image
+│   │   └── eks/                  # Cụm Amazon EKS Cluster & Node Group
+│   └── environments/
+│       └── dev/                  # Cấu hình môi trường dev (main.tf, variables.tf, ...)
+│
+├── k8s-manifests/                # Cấu hình Kubernetes & Argo Rollouts
+│   ├── base/                     # Namespace, Ingress
+│   ├── rollouts/                 # Canary & Blue-Green Rollout manifests (Do Hồng Mạnh phụ trách)
+│   └── services/                 # K8s Services (Stable, Canary, Active, Preview)
+│
+├── monitoring/                   # Giám sát & Tự động Rollback (Do Nhật Minh phụ trách)
+│   ├── analysis-templates/       # AnalysisTemplate truy vấn Prometheus để auto-rollback
+│   ├── dashboards/               # Dashboard Grafana JSON
+│   └── prometheus/               # ServiceMonitor cấu hình scrape metrics
+│
+└── .github/workflows/            # CI/CD Pipeline (GitHub Actions - Do Hồng Mạnh phụ trách)
+    └── ci.yml                    # Test -> Build Docker -> Push ECR -> Update Manifest
+```
+
+---
 
 ## Điều kiện tiên quyết
 
@@ -84,61 +116,43 @@ GitHub Actions (CI/CD)
 git clone https://github.com/VDHieu0612/NT548-EKS-ArgoRollouts.git
 cd NT548-EKS-ArgoRollouts
 
-# Cấu hình AWS credentials (Learner Lab: copy từ AWS Details)
+# Cấu hình AWS credentials
 aws configure
-# hoặc export trực tiếp:
-# export AWS_ACCESS_KEY_ID=...
-# export AWS_SECRET_ACCESS_KEY=...
-# export AWS_SESSION_TOKEN=...
 ```
 
-### 2. Provision hạ tầng bằng Terraform
+### 2. Khởi tạo hạ tầng bằng Terraform (VPC, ECR, EKS)
 
 ```bash
 cd terraform/environments/dev
 
-# Tạo file tfvars từ example
-cp terraform.tfvars.example terraform.tfvars
-# Chỉnh sửa terraform.tfvars với giá trị thực tế
-
 terraform init
 terraform plan
-terraform apply -auto-approve
+terraform apply
 ```
 
-> **Lưu ý:** `terraform apply` mất ~15–20 phút để tạo EKS cluster.
+> **Lưu ý:** Quá trình tạo EKS cluster mất ~15–20 phút.
 
 ### 3. Cập nhật kubeconfig
 
 ```bash
-# Lấy command từ Terraform output
-terraform output kubeconfig_command
-# Thực thi: aws eks update-kubeconfig --name nt548-dev --region us-east-1
+aws eks update-kubeconfig --name nt548-dev --region us-east-1
 
-kubectl get nodes  # Kiểm tra nodes đã Ready
+kubectl get nodes  # Kiểm tra các nodes đã Ready
 ```
 
-### 4. Cài Argo Rollouts CLI plugin
-
-```bash
-kubectl argo rollouts version
-# Nếu chưa có: https://argoproj.github.io/argo-rollouts/installation/#kubectl-plugin-installation
-```
-
-### 5. Deploy app và rollouts
+### 4. Deploy ứng dụng & Argo Rollouts
 
 ```bash
 # Tạo namespace
 kubectl create namespace app
 
 # Apply services và rollouts
-kubectl apply -f k8s-manifests/services/services.yaml
-kubectl apply -f monitoring/analysis-templates/success-rate-analysis.yaml
-kubectl apply -f k8s-manifests/rollouts/backend-canary.yaml
-kubectl apply -f k8s-manifests/rollouts/frontend-bluegreen.yaml
+kubectl apply -f k8s-manifests/services/
+kubectl apply -f monitoring/analysis-templates/
+kubectl apply -f k8s-manifests/rollouts/
 ```
 
-### 6. Theo dõi rollout
+### 5. Theo dõi tiến trình Rollout
 
 ```bash
 # Xem trạng thái realtime trong terminal
@@ -155,68 +169,66 @@ kubectl argo rollouts dashboard
 
 ```
 git push → GitHub Actions
-              ├─ npm test (Jest)
-              ├─ docker build
-              ├─ docker push → ECR
-              └─ Update image tag in k8s-manifests/rollouts/*.yaml
-                              │
-                              ▼ (Kubernetes detects change)
-                    Argo Rollouts Controller
-                              │
-                    ┌─────────▼──────────────┐
-                    │   Canary/Blue-Green     │
-                    │   Step progression      │
-                    │   AnalysisRun (Prometheus)
-                    │   Auto rollback if fail │
-                    └─────────────────────────┘
+              ├─ Test (npm test / Jest)
+              ├─ Docker Build
+              ├─ Docker Push → Amazon ECR
+              └─ Update image tag trong k8s-manifests/rollouts/*.yaml
+                               │
+                               ▼ (Kubernetes phát hiện phiên bản mới)
+                     Argo Rollouts Controller
+                               │
+                     ┌─────────▼──────────────┐
+                     │   Canary / Blue-Green  │
+                     │   Phân luồng traffic   │
+                     │   AnalysisRun (Metrics)│
+                     │   Tự động Rollback     │
+                     └────────────────────────┘
 ```
 
-**GitHub Secrets cần thiết** (Settings → Secrets → Actions):
+**GitHub Secrets cần thiết** (Settings → Secrets and variables → Actions):
 - `AWS_ACCESS_KEY_ID`
 - `AWS_SECRET_ACCESS_KEY`
-- `AWS_SESSION_TOKEN` *(Learner Lab)*
 
 ---
 
-## Lệnh Argo Rollouts thường dùng
+## Các lệnh Argo Rollouts thường dùng
 
 ```bash
 # Xem trạng thái rollout
 kubectl argo rollouts get rollout backend -n app
 
-# Promote thủ công (tiếp tục sang step tiếp theo / 100%)
+# Thăng cấp thủ công (tiếp tục sang step tiếp theo hoặc lên 100%)
 kubectl argo rollouts promote backend -n app
 
-# Abort rollout (rollback ngay)
+# Hủy rollout và rollback ngay lập tức
 kubectl argo rollouts abort backend -n app
 
-# Retry sau khi abort
+# Thử lại rollout sau khi bị abort
 kubectl argo rollouts retry rollout backend -n app
 ```
 
 ---
 
-## Giám sát
+## Giám sát (Monitoring)
 
-- **Grafana**: `kubectl port-forward svc/prometheus-grafana 3000:80 -n monitoring`
-  - URL: http://localhost:3000 | admin / `<grafana_admin_password>`
-- **Prometheus**: `kubectl port-forward svc/prometheus-operated 9090 -n monitoring`
-  - URL: http://localhost:9090
-- **Argo Rollouts Dashboard**: `kubectl argo rollouts dashboard`
-  - URL: http://localhost:3100
+- **Grafana**: `kubectl port-forward svc/prometheus-grafana 3000:80 -n monitoring`  
+  ➔ URL: `http://localhost:3000`
+- **Prometheus**: `kubectl port-forward svc/prometheus-operated 9090 -n monitoring`  
+  ➔ URL: `http://localhost:9090`
+- **Argo Rollouts Dashboard**: `kubectl argo rollouts dashboard`  
+  ➔ URL: `http://localhost:3100`
 
 ---
 
 ## Dọn dẹp hạ tầng
 
 ```bash
-# Xóa K8s resources trước
-kubectl delete -f k8s-manifests/ -R -n app
+# Xóa tài nguyên Kubernetes trước
+kubectl delete namespace app
 
-# Destroy toàn bộ AWS infrastructure
+# Hủy toàn bộ hạ tầng AWS để tránh phát sinh chi phí
 cd terraform/environments/dev
-terraform destroy -auto-approve
+terraform destroy
 ```
 
-> ⚠️ **Luôn destroy sau khi demo** — EKS + NAT Gateway tính phí theo giờ.
-
+> ⚠️ **Lưu ý chi phí:** Luôn chạy `terraform destroy` khi kết thúc buổi làm việc/thực nghiệm để giải phóng NAT Gateway và EKS Cluster.

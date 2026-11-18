@@ -1,0 +1,24 @@
+output "vpc_id" {
+  description = "ID của VPC"
+  value       = module.vpc.vpc_id
+}
+
+output "public_subnet_ids" {
+  description = "Danh sách ID các Public Subnets"
+  value       = module.vpc.public_subnet_ids
+}
+
+output "private_subnet_ids" {
+  description = "Danh sách ID các Private Subnets"
+  value       = module.vpc.private_subnet_ids
+}
+
+output "nat_gateway_ids" {
+  description = "Danh sách ID của NAT Gateway"
+  value       = module.vpc.nat_gateway_ids
+}
+
+output "ecr_repository_urls" {
+  description = "Danh sách URL kho chứa Amazon ECR"
+  value       = module.ecr.repository_urls
+}
