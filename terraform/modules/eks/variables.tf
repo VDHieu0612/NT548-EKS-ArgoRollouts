@@ -13,7 +13,7 @@ variable "environment" {
 variable "kubernetes_version" {
   description = "Phiên bản Kubernetes cho cụm EKS"
   type        = string
-  default     = "1.30"
+  default     = "1.34"
 }
 
 variable "vpc_id" {
@@ -29,7 +29,7 @@ variable "subnet_ids" {
 variable "node_instance_types" {
   description = "Loại máy chủ EC2 cho Node Group"
   type        = list(string)
-  default     = ["t3.medium"]
+  default     = ["c7i-flex.large"]
 }
 
 variable "node_desired_size" {

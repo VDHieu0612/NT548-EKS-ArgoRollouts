@@ -15,3 +15,10 @@ variable "environment" {
   type        = string
   default     = "dev"
 }
+
+variable "grafana_admin_password" {
+  description = "Mật khẩu đăng nhập Grafana"
+  type        = string
+  default     = "admin123"
+  sensitive   = true
+}
