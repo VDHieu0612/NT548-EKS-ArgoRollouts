@@ -22,7 +22,7 @@ module "ecr" {
 
   project_name     = var.project_name
   environment      = var.environment
-  repository_names = ["app"]
+  repository_names = ["frontend", "backend"]
   max_image_count  = 10
 
   tags = {
