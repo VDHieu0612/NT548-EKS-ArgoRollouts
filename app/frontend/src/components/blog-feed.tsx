@@ -1,4 +1,4 @@
-import axios from 'axios';
+import { api } from '@/lib/api';
 import { useEffect, useState } from 'react';
 import FeaturedPostCard from '@/components/featured-post-card';
 import LatestPostCard from '@/components/latest-post-card';
@@ -20,8 +20,8 @@ export default function BlogFeed() {
         : `/api/posts/categories/${selectedCategory}`;
 
     setLoading(true);
-    axios
-      .get((import.meta.env.VITE_API_PATH || '') + categoryEndpoint)
+    api
+      .get(categoryEndpoint)
       .then((response) => {
         setPosts(response.data);
         setLoading(false);
@@ -32,8 +32,8 @@ export default function BlogFeed() {
   }, [selectedCategory]);
 
   useEffect(() => {
-    axios
-      .get((import.meta.env.VITE_API_PATH || '') + '/api/posts/latest')
+    api
+      .get('/api/posts/latest')
       .then((response) => {
         setLatestPosts(response.data);
       })

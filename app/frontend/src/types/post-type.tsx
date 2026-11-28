@@ -1,5 +1,6 @@
 type Post = {
   _id: string;
+  authorId?: string;
   authorName: string;
   title: string;
   imageLink: string;
