@@ -13,18 +13,20 @@ import tempfile
 import time
 import urllib.request
 
-from common import ROOT, SHA, FILES, aws_identity, config, documents, image_sha, output, registry, repository, run
+from common import ROOT, SHA, FILES, aws_identity, config, documents, image_sha, output, registry, repository, run, deployment_branch, ecr_prefix, repository_fingerprint
+from branch_policy import profile, validate_cluster
 from git_writer import latest_tree
 from render import render
 
 
 def publish(component, sha, cfg):
+    deployment_branch(cfg)
     if not SHA.fullmatch(sha):
         raise ValueError("Full source SHA required.")
     aws_identity(cfg)
     if cfg.get("IMAGE_PLATFORM", "linux/amd64") != "linux/amd64":
         raise ValueError("Current Terraform c7i-flex nodes require linux/amd64; review platform before changing it.")
-    repo = f"nt548/{component}"
+    repo = f"{ecr_prefix(cfg)}/{component}"
     uri = repository(cfg, component)
     image = f"{uri}:{sha}"
     run(["aws", "ecr", "describe-repositories", "--repository-names", repo, "--region", "us-east-1"])
@@ -72,16 +74,22 @@ def publish(component, sha, cfg):
     # Do not propagate a masked account ID through cross-job outputs: GitHub can
     # suppress an image URI containing it. The writer reconstructs URI from vars.
     output("source_sha", sha)
+    output("repository_fingerprint", repository_fingerprint(cfg, component))
     print("Published source SHA image; manifest update is a separate job.")
 
 
 @contextmanager
 def cluster(cfg):
-    aws_identity(cfg)
+    branch = deployment_branch(cfg)
     name = cfg.get("EKS_CLUSTER_NAME", "")
     if not name or not name.replace("-", "").replace("_", "").isalnum():
         raise ValueError("Set EKS_CLUSTER_NAME to the actual Terraform output.")
+    expected_cluster = profile(branch)["cluster"]
+    validate_cluster(branch, name)
+    aws_identity(cfg)
     state = json.loads(run(["aws", "eks", "describe-cluster", "--name", name, "--region", "us-east-1", "--output", "json"]))["cluster"]
+    if expected_cluster and (state.get("tags", {}).get("DeploymentBranch") != branch or state.get("tags", {}).get("IsolationScope") != ecr_prefix(cfg)):
+        raise ValueError("Cluster isolation tags do not match the feature environment.")
     if state["status"] != "ACTIVE" or state["version"] != "1.34":
         raise ValueError("EKS must be ACTIVE on the configured Kubernetes 1.34 baseline.")
     if not state["resourcesVpcConfig"].get("endpointPublicAccess"):
@@ -198,10 +206,11 @@ def public_smoke(kube, timeout=90):
 
 
 def deploy(cfg):
-    with latest_tree() as tree:
-        changed_tools = run(["git", "diff", "--name-only", "HEAD", "origin/main", "--", "k8s-manifests/scripts", "k8s-manifests/tests"], cwd=ROOT)
+    branch = deployment_branch(cfg)
+    with latest_tree(branch=branch) as tree:
+        changed_tools = run(["git", "diff", "--name-only", "HEAD", f"refs/remotes/origin/{branch}", "--", "k8s-manifests/scripts", "k8s-manifests/tests"], cwd=ROOT)
         if changed_tools:
-            raise ValueError("Deployment tooling changed since this job checkout; rerun from current main.")
+            raise ValueError("Deployment tooling changed since checkout; rerun from the current source branch.")
         rendered = render(cfg, tree)
         target_head = run(["git", "rev-parse", "HEAD"], cwd=tree)
         with cluster(cfg) as kube, tempfile.TemporaryDirectory(prefix="nt548-rendered-") as temp:
@@ -210,7 +219,7 @@ def deploy(cfg):
                 desired = documents(rendered[relative])[0]
                 image = next(c["image"] for c in desired["spec"]["template"]["spec"]["containers"] if c["name"] == component)
                 sha = image_sha(cfg, component, image)
-                run(["aws", "ecr", "describe-images", "--repository-name", f"nt548/{component}", "--image-ids", f"imageTag={sha}", "--region", "us-east-1"])
+                run(["aws", "ecr", "describe-images", "--repository-name", f"{ecr_prefix(cfg)}/{component}", "--image-ids", f"imageTag={sha}", "--region", "us-east-1"])
                 guard_pending(current_rollout(kube, component), desired)
             paths = {}
             for relative, text in rendered.items():
@@ -221,9 +230,9 @@ def deploy(cfg):
                 if relative != "base/namespace.yaml":
                     kube("apply", "--dry-run=server", "-f", str(target), "-n", "app")
             # Reconcile latest desired state, not the image of a stale queued workflow.
-            remote = run(["git", "ls-remote", "origin", "refs/heads/main"], cwd=ROOT).split()[0]
+            remote = run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], cwd=ROOT).split()[0]
             if remote != target_head:
-                raise ValueError("main advanced during preflight; rerun deploy-existing against latest desired state.")
+                raise ValueError("Source branch advanced during preflight; rerun deploy-existing against its latest desired state.")
             for relative in ("base/mongodb.yaml", "services/services.yaml", "base/ingress.yaml"):
                 kube("apply", "-f", str(paths[relative]), "-n", "app")
             kube("rollout", "status", "deployment/mongodb", "-n", "app", "--timeout=180s")
@@ -233,7 +242,7 @@ def deploy(cfg):
             for component in ("backend", "frontend"):
                 wait_revision(kube, component)
             public_smoke(kube)
-            print("Applied latest main manifests. Canary steps and Blue-Green promotion were not automated.")
+            print("Applied latest source-branch manifests. Canary steps and Blue-Green promotion remain manual.")
 
 
 if __name__ == "__main__":

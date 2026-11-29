@@ -1,6 +1,8 @@
 {
   "AWS_ACCOUNT_ID": "REPLACE_WITH_12_DIGITS",
   "AWS_REGION": "us-east-1",
+  "DEPLOY_BRANCH": "main",
+  "ECR_PREFIX": "nt548",
   "EKS_CLUSTER_NAME": "nt548-dev-cluster",
   "ECR_BACKEND_URI": "",
   "ECR_FRONTEND_URI": "",

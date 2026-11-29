@@ -1,4 +1,4 @@
-"""CI-only Git writer: retry edits on fresh main; no force push or protection bypass."""
+"""CI-only writer: fresh source branch, bounded retry, no cross-branch or force push."""
 import argparse
 from contextlib import contextmanager
 import tempfile
@@ -6,27 +6,33 @@ from pathlib import Path
 import subprocess
 import sys
 
-from common import ROOT, run, output, config, repository
+from common import ROOT, run, output, config, repository, verify_repository_fingerprint
+from branch_policy import validate_branch, profile
 from update_image import plan_update, write_update
 
 
 @contextmanager
-def latest_tree(repo=ROOT):
-    run(["git", "fetch", "origin", "main"], cwd=repo)
+def latest_tree(repo=ROOT, *, branch):
+    validate_branch(branch)
+    remote_ref = f"refs/remotes/origin/{branch}"
+    run(["git", "fetch", "origin", f"refs/heads/{branch}:{remote_ref}"], cwd=repo)
     with tempfile.TemporaryDirectory(prefix="nt548-target-") as temp:
         path = Path(temp) / "tree"
-        run(["git", "worktree", "add", "--detach", str(path), "origin/main"], cwd=repo)
+        run(["git", "worktree", "add", "--detach", str(path), remote_ref], cwd=repo)
         try:
             yield path
         finally:
             run(["git", "worktree", "remove", "--force", str(path)], cwd=repo)
 
 
-def write_manifest(component, source_sha, image, *, repo=ROOT, attempts=3):
+def write_manifest(component, source_sha, image, *, branch, repo=ROOT, attempts=3):
+    validate_branch(branch)
+    remote_ref = f"refs/remotes/origin/{branch}"
     for attempt in range(attempts):
-        with latest_tree(repo) as tree:
+        with latest_tree(repo, branch=branch) as tree:
             target_head = run(["git", "rev-parse", "HEAD"], cwd=tree)
-            path, before, after = plan_update(tree, component, image, source_sha, allow_bootstrap=True)
+            path, before, after = plan_update(tree, component, image, source_sha, allow_bootstrap=True,
+                                             ecr_prefix=profile(branch)["ecr_prefix"])
             if before == after:
                 output("manifest_sha", target_head)
                 print("Manifest already contains the published image; no extra commit.")
@@ -39,15 +45,15 @@ def write_manifest(component, source_sha, image, *, repo=ROOT, attempts=3):
             run(["git", "add", "--", relative], cwd=tree)
             run(["git", "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
                  "-c", "commit.gpgsign=false", "commit", "-m", f"chore(images): update {component} to {source_sha}"], cwd=tree)
-            pushed = subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=tree, capture_output=True, text=True, timeout=120)
+            pushed = subprocess.run(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], cwd=tree, capture_output=True, text=True, timeout=120)
             if pushed.returncode == 0:
                 head = run(["git", "rev-parse", "HEAD"], cwd=tree)
                 output("manifest_sha", head)
                 return head
-        run(["git", "fetch", "origin", "main"], cwd=repo)
-        if run(["git", "rev-parse", "origin/main"], cwd=repo) == target_head:
+        run(["git", "fetch", "origin", f"refs/heads/{branch}:{remote_ref}"], cwd=repo)
+        if run(["git", "rev-parse", remote_ref], cwd=repo) == target_head:
             raise ValueError("Push denied without target advancement. Check branch rules/token rights; use a reviewed PR instead. Protection is never disabled.")
-        print(f"Target main advanced; revalidate on fresh HEAD (attempt {attempt + 1}/{attempts}).")
+        print(f"Source branch advanced; revalidate on fresh HEAD (attempt {attempt + 1}/{attempts}).")
     raise ValueError("Target kept advancing; retry the workflow. No force push was attempted.")
 
 
@@ -56,9 +62,18 @@ if __name__ == "__main__":
     parser.add_argument("--component", choices=["backend", "frontend"], required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--image", help="Defaults to validated configured ECR repository plus source SHA")
+    parser.add_argument("--branch", required=True)
+    parser.add_argument("--repository-fingerprint", help="Publisher receipt; workflow must supply this before writing Git")
     args = parser.parse_args()
     try:
-        image = args.image or f"{repository(config(), args.component)}:{args.source_sha}"
-        write_manifest(args.component, args.source_sha, image)
+        values = config()
+        if values.get("DEPLOY_BRANCH") != args.branch:
+            raise ValueError("DEPLOY_BRANCH and target branch must agree.")
+        from common import deployment_branch
+        deployment_branch(values)
+        if args.repository_fingerprint is not None:
+            verify_repository_fingerprint(values, args.component, args.repository_fingerprint)
+        image = args.image or f"{repository(values, args.component)}:{args.source_sha}"
+        write_manifest(args.component, args.source_sha, image, branch=args.branch)
     except (ValueError, OSError) as error:
         sys.exit(f"Manifest update failed: {error}")

@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from render import render
 
 def cfg():
     sha = "a" * 40
-    return {"AWS_ACCOUNT_ID": "123456789012", "AWS_REGION": "us-east-1", "EKS_CLUSTER_NAME": "fixture",
+    return {"AWS_ACCOUNT_ID": "123456789012", "AWS_REGION": "us-east-1", "DEPLOY_BRANCH": "main", "EKS_CLUSTER_NAME": "fixture",
             "BACKEND_IMAGE": f"123456789012.dkr.ecr.us-east-1.amazonaws.com/nt548/backend:{sha}",
             "FRONTEND_IMAGE": f"123456789012.dkr.ecr.us-east-1.amazonaws.com/nt548/frontend:{sha}"}
 
@@ -49,6 +50,11 @@ class RenderTests(unittest.TestCase):
 
 
 class CloudGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.ref = patch.dict(os.environ, {"GITHUB_REF": ""})
+        self.ref.start()
+        self.addCleanup(self.ref.stop)
+
     def test_ecr_existing_tag_blocks_docker_and_push(self):
         with patch.object(cloud, "aws_identity"), patch.object(cloud, "run"), patch.object(cloud.subprocess, "run") as command:
             command.return_value = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")

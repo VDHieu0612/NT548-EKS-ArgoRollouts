@@ -1,10 +1,12 @@
 """Shared local configuration. Importing this module never calls AWS or Kubernetes."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from branch_policy import profile, validate_branch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "k8s-manifests/tests"))
@@ -25,10 +27,11 @@ def run(args, *, cwd=None, data=None, env=None):
 
 
 def config(file=None):
-    values = json.loads(Path(file).read_text(encoding="utf8")) if file else {}
+    values = json.loads(Path(file).read_text(encoding="utf-8-sig")) if file else {}
     return {**values, **{key: os.environ[key] for key in values.keys() | {
         "AWS_ACCOUNT_ID", "AWS_REGION", "EKS_CLUSTER_NAME", "ECR_BACKEND_URI", "ECR_FRONTEND_URI",
         "BACKEND_IMAGE", "FRONTEND_IMAGE", "MONGODB_URI", "IMAGE_PLATFORM", "VITE_API_PATH"
+        , "DEPLOY_BRANCH", "ECR_PREFIX"
     } if key in os.environ}}
 
 
@@ -41,8 +44,23 @@ def registry(cfg):
     return f"{account}.dkr.ecr.us-east-1.amazonaws.com"
 
 
+def deployment_branch(cfg):
+    branch = validate_branch(cfg.get("DEPLOY_BRANCH") or "")
+    ref = os.environ.get("GITHUB_REF")
+    if ref and ref != f"refs/heads/{branch}":
+        raise ValueError("Workflow ref does not match the selected deployment branch.")
+    return branch
+
+
+def ecr_prefix(cfg):
+    expected = profile(cfg.get("DEPLOY_BRANCH") or "")["ecr_prefix"]
+    if cfg.get("ECR_PREFIX") and cfg["ECR_PREFIX"] != expected:
+        raise ValueError("ECR prefix conflicts with the branch isolation policy.")
+    return expected
+
+
 def repository(cfg, component):
-    expected = f"{registry(cfg)}/nt548/{component}"
+    expected = f"{registry(cfg)}/{ecr_prefix(cfg)}/{component}"
     actual = cfg.get(f"ECR_{component.upper()}_URI") or expected
     if actual != expected:
         raise ValueError("ECR URI does not match the configured account and Terraform repository.")
@@ -54,6 +72,15 @@ def image_sha(cfg, component, image):
     if not image.startswith(prefix) or not SHA.fullmatch(image[len(prefix):]):
         raise ValueError(f"{component}: expected configured ECR URI with a full Git SHA tag.")
     return image[len(prefix):]
+
+
+def repository_fingerprint(cfg, component):
+    return hashlib.sha256(repository(cfg, component).encode("utf8")).hexdigest()
+
+
+def verify_repository_fingerprint(cfg, component, published):
+    if repository_fingerprint(cfg, component) != published:
+        raise ValueError("Publisher and manifest Environment account/ECR configuration do not match.")
 
 
 def aws_identity(cfg):

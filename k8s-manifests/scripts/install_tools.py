@@ -14,7 +14,7 @@ def fetch(url):
         return response.read()
 
 
-def install(folder, kubectl=False):
+def install(folder, kubectl=False, rollouts=False):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     system = {"Windows": "windows", "Linux": "linux"}.get(platform.system())
@@ -49,6 +49,16 @@ def install(folder, kubectl=False):
         target = folder / ("kubectl" + extension)
         target.write_bytes(binary)
         target.chmod(0o755)
+    if rollouts:
+        filename = f"kubectl-argo-rollouts-{system}-amd64"
+        base = "https://github.com/argoproj/argo-rollouts/releases/download/v1.7.2/"
+        binary = fetch(base + filename)
+        digest = hashlib.sha256(binary).hexdigest()
+        if not any(line.split() == [digest, filename] for line in fetch(base + "argo-rollouts-checksums.txt").decode().splitlines()):
+            raise ValueError("Argo Rollouts CLI checksum mismatch")
+        target = folder / ("kubectl-argo-rollouts" + extension)
+        target.write_bytes(binary)
+        target.chmod(0o755)
     print("Pinned tools installed with verified checksums.")
 
 
@@ -56,5 +66,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--kubectl", action="store_true")
+    parser.add_argument("--rollouts", action="store_true", help="Install matching v1.7.2 operator plugin into the same isolated directory")
     args = parser.parse_args()
-    install(args.directory, args.kubectl)
+    install(args.directory, args.kubectl, args.rollouts)

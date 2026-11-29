@@ -36,10 +36,16 @@ resource "aws_eks_cluster" "main" {
   role_arn = aws_iam_role.cluster.arn
   version  = var.kubernetes_version
 
+  access_config {
+    authentication_mode                         = var.authentication_mode
+    bootstrap_cluster_creator_admin_permissions = var.bootstrap_creator_admin_permissions
+  }
+
   vpc_config {
     subnet_ids              = var.subnet_ids
     endpoint_private_access = true
     endpoint_public_access  = true
+    public_access_cidrs     = var.public_access_cidrs
   }
 
   tags = merge(var.tags, {
@@ -97,6 +103,7 @@ resource "aws_eks_node_group" "main" {
   subnet_ids      = var.subnet_ids
 
   instance_types = var.node_instance_types
+  ami_type       = var.node_ami_type
 
   scaling_config {
     desired_size = var.node_desired_size

@@ -34,11 +34,13 @@ def ancestor(repo, older, newer):
     return result.returncode == 0
 
 
-def plan_update(repo, component, image, source_sha, allow_bootstrap=False):
+def plan_update(repo, component, image, source_sha, allow_bootstrap=False, ecr_prefix="nt548"):
     repo = Path(repo).resolve()
     if component not in ROLLOUTS or not SHA.fullmatch(source_sha):
         raise ValueError("Expected backend/frontend and a full lowercase source Git SHA.")
-    expected = rf"[0-9]{{12}}\.dkr\.ecr\.us-east-1\.amazonaws\.com/nt548/{component}:{source_sha}"
+    if ecr_prefix not in ("nt548", "nt548-rollouts-lab"):
+        raise ValueError("Unknown environment ECR prefix.")
+    expected = rf"[0-9]{{12}}\.dkr\.ecr\.us-east-1\.amazonaws\.com/{re.escape(ecr_prefix)}/{component}:{source_sha}"
     if not re.fullmatch(expected, image):
         raise ValueError("Image must use the expected ECR region/repository and exact source SHA tag.")
     head = git(repo, "rev-parse", "HEAD")
@@ -76,7 +78,7 @@ def plan_update(repo, component, image, source_sha, allow_bootstrap=False):
     old_image = containers[index].get("image", "")
     if old_image == image:
         return path, original, original
-    old_match = re.fullmatch(rf"[0-9]{{12}}\.dkr\.ecr\.us-east-1\.amazonaws\.com/nt548/{component}:([0-9a-f]{{40}})", old_image)
+    old_match = re.fullmatch(rf"[0-9]{{12}}\.dkr\.ecr\.us-east-1\.amazonaws\.com/{re.escape(ecr_prefix)}/{component}:([0-9a-f]{{40}})", old_image)
     bootstrap = allow_bootstrap and old_image == f"__{component.upper()}_IMAGE__"
     if not old_match and not bootstrap:
         raise ValueError("Current image provenance unknown; bootstrap needs separate review.")
@@ -130,9 +132,11 @@ def main():
     parser.add_argument("--image", required=True)
     parser.add_argument("--write", action="store_true", help="Write locally; default only validates the edit.")
     parser.add_argument("--allow-bootstrap", action="store_true", help="Allow only the exact initial image token after successful publish.")
+    parser.add_argument("--branch", choices=["main", "feat/eks-argo-rollouts-cicd"], required=True)
     args = parser.parse_args()
     try:
-        path, original, updated = plan_update(args.repo, args.component, args.image, args.source_sha, args.allow_bootstrap)
+        prefix = "nt548" if args.branch == "main" else "nt548-rollouts-lab"
+        path, original, updated = plan_update(args.repo, args.component, args.image, args.source_sha, args.allow_bootstrap, prefix)
         if args.write:
             write_update(path, original, updated)
         print("NO DIFF" if original == updated else ("UPDATED locally" if args.write else "VALIDATED; use --write to edit locally"))

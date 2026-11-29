@@ -1,0 +1,377 @@
+IAM CHO AWS CÁ NHÂN — SOURCE GIỮ NGUYÊN
+Ngày kiểm tra: 30/11/2026. Nhánh: feat/eks-argo-rollouts-cicd.
+
+1. KẾT LUẬN VÀ GIỚI HẠN
+
+Đây là các file cấu hình bên ngoài Terraform. Không có thay đổi IAM thực tế,
+không triển khai AWS, không chạy Terraform plan/apply/destroy, không commit/push/merge.
+Các lệnh triển khai phía dưới chỉ là hướng dẫn để người dùng thực hiện sau này.
+
+Source feature dùng được trên tài khoản cá nhân nếu một quản trị viên đáng tin cậy
+thực hiện phần core có IAM/access-entry đặc quyền. User nt548-provisioner được giữ
+quyền plan, vận hành hạ tầng feature và cài/gỡ add-ons, nhưng không quản lý IAM hay
+thay đổi ánh xạ quyền EKS. Không thể cấp bộ policy này rồi để user đó tự thực hiện
+toàn bộ core apply lần đầu hoặc core destroy: source hiện tại gộp các thao tác đó.
+
+Các module EKS luôn tạo role và gắn managed policies; chưa có input dùng lại role
+EKS đã tồn tại. IAM role không có permissions_boundary trong cấu hình. Core luôn
+tạo hai managed policies CI, kể cả khi dùng existing CI principal. Đổi profile hay
+ci_principal_arn không loại bỏ các thao tác đặc quyền này. Không giải quyết bằng
+cách cấp CreateRole/AttachRolePolicy/CreatePolicyVersion cho provisioner.
+
+AWS Academy Learner Lab: nếu Lab chặn tạo IAM role/policy hoặc EKS access entries,
+cùng source hiện tại chưa thể triển khai hoàn toàn chỉ bằng input. Cần quản trị
+viên Lab cung cấp đủ quyền, hoặc một thay đổi source được duyệt riêng để nhận role
+có sẵn và tách ownership IAM/access. Báo cáo này không thực hiện thay đổi đó.
+Không sửa credentials/profile/state của Learner Lab.
+
+2. PHẠM VI VÀ BẢN ĐỒ QUYỀN
+
+Tài khoản đã xác nhận bằng STS: 536202634095.
+Principal: arn:aws:iam::536202634095:user/nt548-provisioner.
+Region: us-east-1. Cluster: nt548-rollouts-lab-cluster.
+Node group: nt548-rollouts-lab-node-group.
+ECR: nt548-rollouts-lab/backend và nt548-rollouts-lab/frontend.
+Role: nt548-rollouts-lab-eks-cluster-role, nt548-rollouts-lab-eks-node-role,
+      nt548-rollouts-lab-actions.
+CI policies trong Terraform: nt548-rollouts-lab-publisher/deployer.
+Tags: Project=nt548, Environment=feature-lab, IsolationScope=nt548-rollouts-lab,
+      DeploymentBranch=feat/eks-argo-rollouts-cicd, ManagedBy=Terraform.
+
+Đã đọc toàn bộ 22 file .tf hiện tại, gồm dev, feature/core, feature/addons và ba
+modules vpc/ecr/eks; đối chiếu lockfile AWS provider 5.100.0. Policy chỉ cấp quyền
+cho feature. Không dùng bộ policy này để chạy environments/dev.
+
+Nguồn                                    plan/refresh                  apply/destroy
+modules/vpc: VPC, IGW, 4 subnet, EIP,      DescribeVpcs/Subnets/        Create/Delete VPC,
+NAT, 2 route table, 4 associations        Routes/IGW/NAT/Addresses,    subnet, IGW, EIP,
+                                        DescribeVpcAttribute,        NAT, route table,
+                                        DescribeNetworkInterfaces,   route, associations;
+                                        DescribeTags                 Modify attributes, tags
+modules/ecr: 2 repository + lifecycle    DescribeRepositories,        Create/DeleteRepository,
+                                        GetLifecyclePolicy,          Put/DeleteLifecyclePolicy,
+                                        ListTagsForResource          scanning/mutability/tags
+modules/eks: cluster + node group        DescribeCluster/Nodegroup/   Create/Update/DeleteCluster,
+                                        Update, ListTagsForResource  Create/Update/DeleteNodegroup,
+                                                                     PassRole đúng role EKS
+modules/eks + core/iam.tf: IAM            GetRole/RolePolicy,          QUẢN TRỊ VIÊN: tạo/sửa/xóa
+roles/policies/attachments               ListRolePolicies,            role/trust/policy versions;
+                                        ListAttachedRolePolicies,    attach/detach đúng cặp
+                                        GetPolicy/GetPolicyVersion,  role-policy đã cho phép
+                                        ListPolicyVersions/Tags
+modules/eks/access.tf                    DescribeAccessEntry,         QUẢN TRỊ VIÊN: tạo/sửa/xóa
+                                        ListAssociatedAccessPolicies entry; associate/disassociate
+                                                                     đúng admin policy cho user
+feature/addons: Helm, namespace, RBAC    Kubernetes API + Helm;       Kubernetes API + Helm;
+                                        đọc local core state         cần cluster admin của cluster
+
+Không cấp ec2:RunInstances, autoscaling:*, elasticloadbalancing:*, IAM instance
+profile hoặc quyền sửa ENI/SG trực tiếp cho provisioner. Terraform source không
+quản lý những tài nguyên đó trực tiếp; EKS/service-linked roles và cloud controller
+thực hiện phần dịch vụ. Service LoadBalancer từ Helm có thể tạo AWS LB gián tiếp.
+Quyền AWS của controller/node là quyền của các runtime roles, không của CI/user.
+Các AWS managed policies mà source gắn cho runtime roles không phải FullAccess;
+phạm vi bên trong chúng vẫn do AWS quản lý và không được thu hẹp bằng policy của user.
+Backend hiện tại là local: không cần S3, DynamoDB hay KMS permissions cho state.
+
+3. FILE POLICY VÀ NƠI GẮN
+
+policies/ chứa template ACCOUNT_ID. rendered/ đã thay account thật, chỉ lưu local
+và được ignore. Dùng rendered/*.json khi dán vào Console.
+Reports, rollback diffs và protected-source-sha256.json cũng chỉ lưu local, không
+đưa lên GitHub. Sau clone mới, validator bỏ qua riêng kiểm tra rollback hash nếu
+không có snapshot local; các kiểm tra policy và authorization vẫn được thực hiện.
+Có thể tạo lại bằng: python iam-personal/build_policies.py --account-id 536202634095
+
+File JSON                              Customer policy name                         Đích
+provisioner-read                        NT548Personal-ProvisionerRead                 user provisioner
+provisioner-network                     NT548Personal-ProvisionerNetwork              user provisioner
+provisioner-eks-ecr                     NT548Personal-ProvisionerEksEcr               user provisioner
+provisioner-guardrails                  NT548Personal-ProvisionerGuardrails           user provisioner
+bootstrap-iam-ADMIN-ONLY                 NT548Personal-BootstrapIam                    phiên quản trị riêng
+bootstrap-eks-access-ADMIN-ONLY          NT548Personal-BootstrapEksAccess              phiên quản trị riêng
+ci-role-boundary                       NT548Personal-CiBoundary                      boundary của role CI có sẵn
+ci-credential-issuer                   NT548Personal-CiCredentialIssuer              IAM issuer được tin cậy
+cleanup-ecr-images-ADMIN-ONLY            NT548Personal-EcrImageCleanup                  admin, chỉ khi cần cleanup
+ci-publisher / ci-deployer              bản tham khảo quyền CI đã thêm region         xem giải thích dưới
+
+Hai policy ci-publisher/ci-deployer là tài liệu độc lập để review/cấu hình CI.
+Core hiện tạo hai policy từ k8s-manifests/access/*.example.json; không tự tạo trước
+hai managed policy có cùng tên nt548-rollouts-lab-publisher/deployer trên Console,
+vì Terraform sẽ gặp EntityAlreadyExists. Không sửa policy do Terraform quản lý
+bằng JSON khác rồi kỳ vọng Terraform giữ nguyên. Source templates chưa giới hạn
+region cho GetAuthorizationToken; boundary CI riêng sẽ giới hạn quyền hiệu lực.
+
+Provisioner được gắn 4 policy đầu. Muốn chỉ plan, có thể chỉ gắn Read + Guardrails.
+Guardrails chỉ có Deny, không tự cấp quyền. Nó chặn toàn bộ action ngoài inventory,
+bao gồm mọi IAM mutation, STS AssumeRole và EKS authorization mutation; đồng thời
+chặn PassRole ngoài hai role EKS và ngoài dịch vụ eks.amazonaws.com.
+Không gắn Guardrails vào phiên quản trị bootstrap hay CI issuer.
+
+Phiên quản trị bootstrap cần Read + Network + EksEcr + BootstrapIam + BootstrapEksAccess.
+Đây là các policy giới hạn theo feature, không cần AdministratorAccess/PowerUserAccess/
+IAMFullAccess hoặc bất kỳ policy FullAccess nào. BootstrapIam không cấp AttachUserPolicy,
+không sửa provisioner, không tạo user/access key, không quản lý policy của provisioner.
+Nhưng CreateRole không thể ràng buộc nội dung trust policy, và CreatePolicyVersion
+không thể ràng buộc nội dung JSON policy. Vì vậy chỉ giao các quyền này cho quản trị
+viên đáng tin cậy; giới hạn tên/ARN một mình không khiến chúng an toàn để tự phục vụ.
+
+4. CÁCH TẠO VÀ GẮN TRÊN AWS CONSOLE
+
+Thực hiện bằng phiên quản trị hiện có của tài khoản cá nhân. User provisioner không
+có quyền tự tạo/gắn policy, và bộ policy này cố ý tiếp tục chặn việc đó.
+
+a) Mở IAM > Policies > Create policy > JSON.
+   Mở file rendered tương ứng, sao chép toàn bộ JSON vào editor.
+   Xem Errors, Security, Warnings, Suggestions trong policy validation của Console.
+   Không bỏ qua Errors; đối chiếu các cảnh báo wildcard với mục 8.
+   Next > đặt đúng customer policy name ở bảng > Create policy.
+   Tất cả documents dưới 6.144 ký tự không tính whitespace; dùng customer managed
+   policies riêng, không dồn thành inline policy của user vì quota nhỏ hơn.
+
+b) IAM > Users > nt548-provisioner > Permissions > Add permissions >
+   Attach policies directly. Lọc Customer managed, chọn 4 policy provisioner.
+   Next > Add permissions. Không chọn hai policy ADMIN-ONLY.
+   Rà soát quyền từ Groups, inline policy, Permissions boundary và resource policies.
+
+   Hiện user có 4 managed policies đọc rộng: AmazonEC2ReadOnlyAccess,
+   ElasticLoadBalancingReadOnly, IAMReadOnlyAccess, AmazonEC2ContainerRegistryReadOnly;
+   không có inline policies/groups/boundary khi kiểm tra.
+   Sau khi kiểm tra bộ policy mới bằng phiên admin, quản trị viên nên gỡ 4 policy đọc
+   rộng này khỏi CHÍNH user cá nhân đó để đạt scope đọc dự kiến. Chưa có policy nào
+   được gỡ trong nhiệm vụ này. Chỉ gắn thêm policy hẹp không thu hẹp một Allow rộng
+   đang tồn tại. Không thực hiện việc này trên tài khoản/profile Learner Lab.
+
+c) Chuẩn bị phiên quản trị bootstrap riêng (ví dụ role nt548-personal-bootstrap-operator):
+   IAM > Roles > Create role > Custom trust policy; chỉ trust đúng IAM ARN của quản trị
+   viên có sẵn. Không trust nt548-provisioner và không dùng STS assumed-role session ARN.
+   Gắn 5 policy bootstrap nêu ở mục 3. Cấu hình riêng profile personal-bootstrap bằng
+   cơ chế đăng nhập quản trị đã có/SSO. Không tạo access keys cho root, không chuyển
+   profile personal thành profile quản trị, không gắn quyền bootstrap vào provisioner.
+   Quản trị viên thực hiện core apply lần đầu và core destroy bằng phiên này, giữ
+   provisioner_principal_arn trong input là nt548-provisioner.
+
+d) CI riêng, dùng input existing role đã có sẵn trong source (khuyến nghị):
+   Tạo NT548Personal-CiBoundary từ rendered/ci-role-boundary.json trước.
+   IAM > Roles > Create role > Custom trust policy. Dùng trust/ci-role-trust.example.json;
+   thay ACCOUNT_ID và CI_CREDENTIAL_ISSUER_ROLE bằng IAM role thật của một issuer/admin
+   khác provisioner. Không đoán tên issuer và không trust account/root wildcard.
+   Đặt tên role nt548-rollouts-lab-actions. Không gắn policy hạ tầng cho role CI.
+   Đặt Permissions boundary = NT548Personal-CiBoundary (lúc tạo hoặc trên trang role).
+   Gắn NT548Personal-CiCredentialIssuer cho đúng issuer ở phía gọi AssumeRole.
+   Hai phía cần cùng cho phép: issuer identity policy và CI role trust policy.
+
+   Input core: ci_principal_arn=arn:aws:iam::536202634095:role/nt548-rollouts-lab-actions,
+   attach_existing_ci_policies=true. Terraform sẽ gắn hai CI policy của chính source.
+   Vì role này là existing principal, Terraform không quản lý role/trust/boundary nên
+   không tạo drift cho boundary ngoài Terraform. Role này phải được quản trị viên
+   quản lý vòng đời riêng, kể cả sau core destroy.
+
+   Source mặc định ci_principal_arn=null tạo role CI trust provisioner. Guardrails cố
+   ý chặn provisioner AssumeRole; không dùng chế độ mặc định đó cho đường cấp CI
+   credentials này. Dùng existing-role inputs nêu trên để giữ tách biệt principal.
+   Workflows hiện dùng temporary AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY/AWS_SESSION_TOKEN,
+   chưa có luồng OIDC AssumeRole. Issuer cung cấp session CI qua GitHub Environments
+   feature-aws-publish/feature-eks-app đúng cấu hình workflow. Không đưa credentials
+   provisioner lên GitHub. Tác vụ này không sửa workflow, tạo secrets hay phát hành token.
+
+e) Service-linked roles: quản trị viên kiểm tra IAM > Roles; nếu chưa có, tạo bằng
+   IAM > Roles > Create role > AWS service > use case tương ứng (tên hiển thị có thể
+   khác): Amazon EKS, EKS Nodegroup, Auto Scaling, Elastic Load Balancing.
+   Tên/service: AWSServiceRoleForAmazonEKS/eks.amazonaws.com;
+   AWSServiceRoleForAmazonEKSNodegroup/eks-nodegroup.amazonaws.com;
+   AWSServiceRoleForAutoScaling/autoscaling.amazonaws.com;
+   AWSServiceRoleForElasticLoadBalancing/elasticloadbalancing.amazonaws.com.
+   Source không có resource service-linked-role; đây là bootstrap lần đầu tài khoản.
+   Có thể để dịch vụ tạo khi admin triển khai. Không giao CreateServiceLinkedRole cho
+   provisioner; không xóa SLR khi destroy feature vì có thể dùng chung trong account.
+
+5. CLI PROFILE VÀ STATE ĐỘC LẬP — KHÔNG SỬA SOURCE
+
+Mở một cửa sổ PowerShell riêng cho personal để không thay env của phiên Lab đang dùng.
+Không dùng workspace làm ranh giới account trong roots này: add-ons đọc core state
+bằng đường dẫn local cố định, không theo workspace. Chỉ đổi backend path hoặc
+TF_DATA_DIR cũng không tự sửa đường dẫn remote_state đó.
+
+Giải pháp ngoài source: bản sao nguyên byte source hiện tại vào thư mục chạy riêng
+của tài khoản. Giữ nguyên tên file state và quan hệ thư mục core/addons trong bản sao.
+prepare_personal.py chỉ copy .tf, lockfiles và ba access templates được Terraform đọc;
+không đọc/copy .tfstate, .tfvars, credentials, plans hoặc .terraform. Nó từ chối đích
+đã tồn tại, không ghi đè source/state và không gọi AWS/Terraform/Git.
+
+Ví dụ sau dùng IP DOCUMENTATION; phải thay 203.0.113.10/32 bằng IPv4 public thật
+được duyệt của máy/runner. Có thể truyền --api-cidr nhiều lần. Không mặc định mở /0.
+
+  python iam-personal/prepare_personal.py --destination C:/Users/capta/NT548-runs/personal-536202634095 --account-id 536202634095 --api-cidr 203.0.113.10/32 --ci-principal-arn arn:aws:iam::536202634095:role/nt548-rollouts-lab-actions --attach-existing-ci-policies
+
+Bản sao này bao gồm working tree hiện tại, kể cả feature files chưa được Git track.
+Mỗi lần cập nhật source, tạo một bản snapshot mới có kiểm soát; không tái dùng script
+để ghi đè thư mục đã có state. source-sha256.json xác nhận code copy nguyên byte.
+State/inputs của Lab giữ ở thư mục chạy Lab riêng. Không copy/migrate state giữa account.
+
+Trong cửa sổ personal, loại bỏ env credentials có thể đè profile (chỉ phiên hiện tại):
+
+  Remove-Item Env:AWS_ACCESS_KEY_ID,Env:AWS_SECRET_ACCESS_KEY,Env:AWS_SESSION_TOKEN,Env:AWS_SECURITY_TOKEN,Env:AWS_ROLE_ARN,Env:AWS_WEB_IDENTITY_TOKEN_FILE,Env:TF_WORKSPACE -ErrorAction SilentlyContinue
+  $env:AWS_PROFILE = 'personal'
+  $env:AWS_DEFAULT_PROFILE = 'personal'
+  $env:AWS_REGION = 'us-east-1'
+  $env:AWS_DEFAULT_REGION = 'us-east-1'
+  $identity = aws sts get-caller-identity --profile personal --output json | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or $identity.Account -ne '536202634095' -or $identity.Arn -ne 'arn:aws:iam::536202634095:user/nt548-provisioner') { throw 'Sai AWS account/principal' }
+  $run = 'C:/Users/capta/NT548-runs/personal-536202634095'
+  $core = "$run/terraform/environments/feature/core"
+  $addons = "$run/terraform/environments/feature/addons"
+  $inputFile = "$run/inputs/personal.tfvars.json"
+
+Kiểm tra nếu AWS_CONFIG_FILE/AWS_SHARED_CREDENTIALS_FILE đã được custom: phải chọn
+đúng file chứa profile personal. Không chỉnh hoặc ghi đè file chứa credentials Lab.
+AWS_PROFILE áp dụng cho AWS provider lẫn aws eks get-token của Helm/Kubernetes exec.
+Input file dùng các variables đã có: account, provisioner ARN, CI ARN, attach flag,
+public CIDRs; node_instance_types có thể đặt trong file này theo account/quota thực tế.
+
+Các lệnh sau CHƯA CHẠY trong nhiệm vụ này:
+
+  $env:TF_DATA_DIR = "$run/runtime/core"
+  terraform "-chdir=$core" init -lockfile=readonly
+  terraform "-chdir=$core" workspace show
+  # Phải là default. Dừng nếu workspace/state chưa được xác nhận thuộc personal.
+  terraform "-chdir=$core" plan "-var-file=$inputFile" "-out=$run/core.tfplan"
+
+Lần đầu, plan có IAM/access writes: giao plan và source/input snapshot cho admin review.
+Chạy core apply bằng profile personal-bootstrap trong cửa sổ quản trị riêng, kiểm
+tra STS Account=536202634095, giữ TF_DATA_DIR/runtime/core và cùng input/state paths.
+Ví dụ lệnh để admin chủ động chạy sau review:
+
+  terraform "-chdir=$core" apply "$run/core.tfplan"
+
+Không gắn BootstrapIam/BootstrapEksAccess vào provisioner để vượt AccessDenied.
+Plan file chứa cấu hình đã chốt; khi đổi source/input/account phải lập plan mới.
+Nếu admin sửa code/provider/backend so với snapshot thì không dùng lại plan cũ.
+Sau bootstrap, provisioner có thể plan/apply những thay đổi hạ tầng không có IAM
+hoặc EKS access writes. Nếu plan có các writes đó, trả cho admin review/thực hiện.
+Không dùng -target để biến thành quy trình thường xuyên hoặc bỏ qua dependency.
+
+Sau core tồn tại, dùng lại cửa sổ personal. Kiểm tra output account trước add-ons:
+
+  $env:TF_DATA_DIR = "$run/runtime/core"
+  $stateAccount = terraform "-chdir=$core" output -raw account_id
+  if ($LASTEXITCODE -ne 0 -or $stateAccount -ne '536202634095') { throw 'Core state sai account' }
+  $env:TF_DATA_DIR = "$run/runtime/addons"
+  terraform "-chdir=$addons" init -lockfile=readonly
+  terraform "-chdir=$addons" workspace show
+  $grafanaPassword = Read-Host 'Grafana password, ít nhất 12 ký tự' -AsSecureString
+  $env:TF_VAR_grafana_admin_password = [System.Net.NetworkCredential]::new('', $grafanaPassword).Password
+  terraform "-chdir=$addons" plan "-out=$run/addons.tfplan"
+  # Chỉ sau khi người dùng duyệt plan, họ mới chủ động chạy:
+  terraform "-chdir=$addons" apply "$run/addons.tfplan"
+  Remove-Item Env:TF_VAR_grafana_admin_password -ErrorAction SilentlyContinue
+
+Add-ons root không có AWS provider: phần xác thực get-token dùng STS signing,
+không có IAM action tên eks:GetToken. DescribeCluster cần cho update-kubeconfig/
+kiểm tra tiện ích; host/CA của provider đã lấy từ core state. AWS IAM policy không
+thay Kubernetes RBAC: provisioner cần access entry + AmazonEKSClusterAdminPolicy
+của CHÍNH cluster để quản lý CRDs, ClusterRoles/Bindings, namespaces và Helm secrets.
+Đây là quyền quản trị Kubernetes đã có trong thiết kế, không phải AdministratorAccess
+của AWS. CI chỉ dùng nhóm nt548-deployer và RBAC hiện có, không được admin policy.
+Quyền cluster-admin có thể tiếp cận credentials runtime qua workloads/nodes; không
+thể coi đó là cách ly khỏi quyền runtime roles. Giới hạn tin cậy này đã tồn tại trong
+source; khóa IAM API không làm mất đặc quyền Kubernetes đã chủ ý cấp.
+
+6. DESTROY VÀ CLEANUP
+
+Chỉ hướng dẫn, chưa thực hiện: gỡ add-ons trước bằng personal, chờ Service LoadBalancer
+và tài nguyên controller được dọn; sau đó quản trị viên chạy full core destroy bằng
+cùng bản sao, backend, account và input. Đặt TF_DATA_DIR riêng đúng root mỗi lần.
+Provisioner có thể tạo plan -destroy; thực thi full core destroy bị chặn IAM/access
+deletion là hành vi dự kiến, không phải thiếu quyền cần mở rộng cho user.
+
+ECR repository source không bật force_delete. Sau CI push, repository có images sẽ
+không xóa được nếu chưa dọn images. Chỉ admin đã duyệt việc mất images mới dùng
+cleanup-ecr-images-ADMIN-ONLY trên hai repository feature rồi destroy core.
+Không cấp quyền xóa image cho CI, không tự xóa images trong nhiệm vụ này.
+Không xóa service-linked roles dùng chung. External CI role/boundary do Console
+bootstrap tạo không thuộc core state, cần cleanup riêng sau khi hết sử dụng.
+State/plan add-ons có thể chứa Grafana password dù Terraform đánh dấu sensitive;
+giữ local có kiểm soát, không commit hoặc copy sang Lab.
+
+7. KIỂM TRA POLICY VÀ GIỚI HẠN BẰNG CHỨNG
+
+validation-report.json ghi kết quả và quyết định IAM Simulator theo từng case.
+Đã kiểm tra JSON, quota mỗi customer managed policy, action/resource/condition với
+AWS Service Authorization Reference dạng machine-readable; 65 file source được
+hash sau rollback và xác nhận không đổi trong phần tạo policy. Snapshot/report này
+là bằng chứng local; không được commit và không dùng làm checksum bắt buộc cho
+checkout trên hệ điều hành khác.
+Đã chạy local authorization cases và AWS IAM SimulateCustomPolicy, gồm đúng/sai
+region, tags/parent resource, prefix, PassRole, IAM escalation và CI scope.
+Simulator là kiểm tra policy được truyền vào, không phải kiểm chứng quyền đã gắn
+cho user hay toàn bộ resource policies/SCP/boundary/authorization của dịch vụ.
+Không tuyên bố live plan/apply/destroy đã thành công.
+
+AWS Access Analyzer ValidatePolicy: BLOCKED do AccessDenied cho profile personal.
+Không tự cấp thêm quyền hoặc bỏ qua lỗi đó. Quản trị viên dùng Console JSON editor
+như mục 4 hoặc chạy validator bằng profile kiểm tra có quyền ValidatePolicy trước
+khi gắn chính thức. Identity policy guardrails không cấp quyền ValidatePolicy.
+Validator đọc AWS public reference và chỉ gọi IAM simulation/Access Analyzer khi
+có --aws-profile, không tạo analyzer hay ghi policy vào AWS.
+
+  python iam-personal/validate_policies.py --account-id 536202634095
+  python iam-personal/validate_policies.py --account-id 536202634095 --aws-profile personal
+
+Lệnh thứ hai có thể bị chặn IAM simulation sau khi gỡ IAMReadOnlyAccess; dùng phiên
+review/admin riêng. Review trust template bằng loại resource policy cho IAM trust,
+không nhập trust template vào editor identity policy. Role/issuer placeholders phải
+được thay bằng IAM ARN tồn tại; không coi placeholder là principal đã xác nhận.
+
+8. GIẢI THÍCH RESOURCE "*"
+
+- ec2:DescribeVpcs, DescribeSubnets, DescribeRouteTables, DescribeInternetGateways,
+  DescribeNatGateways, DescribeAddresses, DescribeAddressesAttribute,
+  DescribeNetworkInterfaces, DescribeSecurityGroups, DescribeTags: các API discovery
+  này không hỗ trợ resource-level permissions. Đã giới hạn aws:RequestedRegion.
+  IAM không lọc kết quả discovery theo tags; có thể thấy metadata tài nguyên khác
+  trong us-east-1. DescribeVpcAttribute hỗ trợ ARN nên đã scope vào VPC có tags.
+- eks:CreateCluster: không hỗ trợ resource ARN, bắt buộc '*'. Đã bắt buộc region,
+  5 tags, Name tag chính xác và bootstrap creator admin=false/API_AND_CONFIG_MAP.
+  AWS không có condition khóa cluster name ở API này: Name tag không phải tên
+  cluster. Caller vẫn có thể gọi CreateCluster với tên khác nhưng tags hợp lệ;
+  quyền quản lý/xóa sau tạo chỉ áp dụng đúng ARN cluster feature. Nếu cần tuyệt đối
+  khóa tên khi tạo, chuyển riêng CreateCluster sang admin; không tuyên bố tags có
+  thể cưỡng chế điều AWS không hỗ trợ. Có thể tạo nhiều cluster nên đây vẫn là
+  quyền tạo tài nguyên có chi phí, không phải cơ chế quota/budget.
+- sts:GetCallerIdentity: không có resource ARN để scope, chủ yếu kiểm tra account;
+  bản thân API vẫn trả identity ngay cả khi không có identity Allow (theo AWS).
+- ecr:GetAuthorizationToken trong CI publisher/boundary: không hỗ trợ repository
+  ARN; đã giới hạn region. Token không cấp quyền push mọi repo; mỗi push vẫn phải
+  được cho phép trên hai repository ARN cụ thể.
+- Resource '*' trong provisioner-guardrails là Explicit Deny toàn cục, không cấp
+  quyền truy cập toàn bộ. NotAction là danh sách ngoại lệ khỏi Deny, không phải Allow.
+
+ARN có hậu tố /* cho EC2 IDs/EKS UUID khác với Resource '*': đã cố định account,
+region, loại tài nguyên và kiểm tra tags cho EC2 mutations; nodegroup ARN cố định
+cluster + tên nodegroup, access-entry ARN cố định cluster + identity name/account.
+Tag-on-create được tách khỏi resource-tag checks của VPC/subnet/EIP cha để không
+chặn tài nguyên mới chưa có tags và không cho tạo child vào parent không thuộc feature.
+Không dùng tag condition cho PassRole: AWS cảnh báo cách này không đáng tin cậy.
+IAM là dịch vụ global; quyền đọc IAM/bootstrap/PassRole scope bằng ARN account/role/
+policy và điều kiện service/policy ARN, không áp region blanket gây hỏng IAM calls.
+
+9. NGUỒN CHÍNH THỨC
+
+AWS action/resource/condition references:
+https://docs.aws.amazon.com/service-authorization/latest/reference/list_ec2.html
+https://docs.aws.amazon.com/service-authorization/latest/reference/list_eks.html
+https://docs.aws.amazon.com/service-authorization/latest/reference/list_ecr.html
+https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html
+https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html
+https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-policy-validation.html
+https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html
+https://docs.aws.amazon.com/eks/latest/userguide/using-service-linked-roles-eks.html
+https://docs.aws.amazon.com/eks/latest/userguide/using-service-linked-roles-eks-nodegroups.html
+https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html
+https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html
+https://developer.hashicorp.com/terraform/language/backend/local
+https://developer.hashicorp.com/terraform/cli/commands/plan
+
+Provider implementation được đối chiếu ở tag v5.100.0:
+https://github.com/hashicorp/terraform-provider-aws/tree/v5.100.0/internal/service

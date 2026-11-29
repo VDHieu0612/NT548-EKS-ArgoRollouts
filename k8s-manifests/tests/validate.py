@@ -78,19 +78,19 @@ def validate(root):
     for component, job_id in (("backend", "test"), ("frontend", "build")):
         workflow = documents((root / f".github/workflows/ci-{component}.yml").read_text(encoding="utf8"))[0]
         require(workflow.get("permissions") == {"contents": "read"}, "Global CI permissions must remain read-only")
-        require(set(workflow["jobs"]) == {job_id, "publish", "manifest", "deploy"}, "Expected separate check/publish/manifest/deploy jobs")
+        require(set(workflow["jobs"]) == {"request", job_id, "publish", "manifest", "deploy"}, "Expected separate check/publish/manifest/deploy jobs")
         triggers = workflow["on"]
         require(set(triggers) == {"push", "pull_request", "workflow_dispatch"}, "Unexpected workflow events")
         for event in (triggers["push"], triggers["pull_request"]):
-            require(event["branches"] == ["main"], "CI must target main")
+            require(event["branches"] == ["main", "feat/eks-argo-rollouts-cicd"], "CI must target only the two authorized source branches")
             require(set(event["paths"]) == {f"app/{component}/**", f".github/workflows/ci-{component}.yml", "k8s-manifests/tests/**", "k8s-manifests/scripts/**", "k8s-manifests/config/**"}, "Path filters must avoid manifest loops")
         jobs = workflow["jobs"]
         require(jobs[job_id]["defaults"]["run"]["working-directory"] == f"app/{component}", "Wrong build directory")
-        require(jobs["publish"]["needs"] == job_id and jobs["manifest"]["needs"] == "publish", "Quality gate ordering")
+        require(jobs["publish"]["needs"] == ["request", job_id] and jobs["manifest"]["needs"] == "publish", "Quality gate ordering")
         require(jobs["manifest"].get("permissions") == {"contents": "write"}, "Only manifest job needs Git write")
-        require(jobs["deploy"]["concurrency"] == {"group": "eks-app-deploy", "cancel-in-progress": False}, "Serialize deployment of latest combined state")
-        require("AWS_PUBLISH_ENABLED" in jobs["publish"]["if"] and "refs/heads/main" in jobs["publish"]["if"], "Publish must be opt-in and main-only")
-        require("CD_ENABLED" in jobs["deploy"]["if"] and "bootstrap" in jobs["deploy"]["if"] and "pull_request" in jobs["deploy"]["if"], "CD must be opt-in, no bootstrap or PR deploy")
+        require(jobs["deploy"]["concurrency"] == {"group": "eks-app-${{ github.ref_name }}", "cancel-in-progress": False}, "Serialize deployment of latest combined state")
+        require("AWS_PUBLISH_ENABLED" in jobs["publish"]["if"] and "refs/heads/main" in jobs["publish"]["if"], "Publish must be branch-scoped and opt-in")
+        require("CD_ENABLED" in jobs["deploy"]["if"] and "needs.request.outputs.operation" in jobs["deploy"]["if"] and "pull_request" in jobs["deploy"]["if"], "CD must be opt-in, no bootstrap or PR deploy")
         for name, job in jobs.items():
             if name != "manifest":
                 require(job.get("permissions", {"contents": "read"}) == {"contents": "read"}, "Only manifest job may write Git")
@@ -98,13 +98,24 @@ def validate(root):
                 require("continue-on-error" not in step, "Do not bypass CI failures")
                 if "uses" in step:
                     require(re.fullmatch(r"(actions/(checkout|setup-node)|aws-actions/configure-aws-credentials)@[0-9a-f]{40}", step["uses"]), "Actions must be SHA pinned")
-                if name == job_id:
+                if name in (job_id, "request"):
                     require("secrets." not in str(step), "Untrusted PR checks must not reference secrets")
             if name in ("publish", "manifest", "deploy"):
-                require(job.get("environment") == {"publish": "aws-publish", "manifest": "manifest-write", "deploy": "eks-app"}[name], "Protected environments required")
+                suffix = {"publish": "aws-publish", "manifest": "manifest-write", "deploy": "eks-app"}[name]
+                require(job.get("environment") == "${{ github.ref_name == 'main' && '" + suffix + "' || 'feature-" + suffix + "' }}", "Protected environments must separate branches")
+                require(job.get("env", {}).get("DEPLOY_BRANCH") == "${{ github.ref_name }}", "Cloud config must identify its source branch")
             if name in ("publish", "deploy"):
                 auth = next(s for s in job["steps"] if s.get("uses", "").startswith("aws-actions/"))
                 require(auth["with"].get("aws-session-token") == "${{ secrets.AWS_SESSION_TOKEN }}", "Temporary credentials require session token")
+        require("refs/heads/feat/eks-argo-rollouts-cicd" in jobs["publish"]["if"] and "FEATURE_AWS_PUBLISH_ENABLED" in jobs["publish"]["if"], "Feature publish flag/ref required")
+        require("FEATURE_CD_ENABLED" in jobs["deploy"]["if"], "Feature CD flag required")
+        checkout = next(s for s in jobs["deploy"]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+        require(checkout["with"]["ref"] == "${{ github.ref_name }}", "Deploy must never checkout hardcoded main")
+        require("--branch" in jobs["manifest"]["steps"][-1]["run"], "Writer must receive the source branch explicitly")
+        require("--repository-fingerprint" in jobs["manifest"]["steps"][-1]["run"], "Writer must verify the publisher Environment receipt")
+        for name in ("publish", "manifest", "deploy"):
+            require("AWS_ACCOUNT_ID" not in jobs[name].get("env", {}), "Environment configuration must be evaluated at step time")
+            require(any(s.get("env", {}).get("AWS_ACCOUNT_ID") == "${{ vars.AWS_ACCOUNT_ID }}" for s in jobs[name]["steps"]), "Cloud command must receive Environment account at step time")
     return 11
 
 
