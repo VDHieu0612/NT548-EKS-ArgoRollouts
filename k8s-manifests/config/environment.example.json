@@ -1,0 +1,12 @@
+{
+  "AWS_ACCOUNT_ID": "REPLACE_WITH_12_DIGITS",
+  "AWS_REGION": "us-east-1",
+  "EKS_CLUSTER_NAME": "nt548-dev-cluster",
+  "ECR_BACKEND_URI": "",
+  "ECR_FRONTEND_URI": "",
+  "BACKEND_IMAGE": "",
+  "FRONTEND_IMAGE": "",
+  "MONGODB_URI": "mongodb://mongodb:27017/wanderlust",
+  "VITE_API_PATH": "",
+  "IMAGE_PLATFORM": "linux/amd64"
+}

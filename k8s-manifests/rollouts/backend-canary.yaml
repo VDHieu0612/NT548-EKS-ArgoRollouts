@@ -1,0 +1,74 @@
+# Render using scripts/render.py before applying. Bootstrap replaces this image token in Git.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: backend
+  namespace: app
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: __BACKEND_IMAGE__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5000
+          env:
+            - name: PORT
+              value: '5000'
+            - name: MONGODB_URI
+              value: mongodb://mongodb:27017/wanderlust
+            - name: REDIS_URL
+              value: ''
+            - name: APP_VERSION
+              value: __BACKEND_SHA__
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+  strategy:
+    canary:
+      stableService: backend-stable
+      canaryService: backend-canary
+      maxSurge: 100%
+      maxUnavailable: 0
+      trafficRouting:
+        nginx:
+          stableIngress: backend-ingress
+      steps:
+        - setWeight: 10
+        - pause: {}
+        - setWeight: 30
+        - pause: {}
+        - setWeight: 60
+        - pause: {}
+        - setWeight: 100
+        - pause: {}
