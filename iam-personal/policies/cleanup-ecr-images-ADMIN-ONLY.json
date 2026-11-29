@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InspectImagesForCleanup",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:DescribeImages",
+        "ecr:ListImages"
+      ],
+      "Resource": [
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:ResourceTag/Project": "nt548",
+          "aws:ResourceTag/Environment": "feature-lab",
+          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+        }
+      }
+    },
+    {
+      "Sid": "DeleteOnlyFeatureImages",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:BatchDeleteImage"
+      ],
+      "Resource": [
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:ResourceTag/Project": "nt548",
+          "aws:ResourceTag/Environment": "feature-lab",
+          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+        }
+      }
+    }
+  ]
+}

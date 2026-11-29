@@ -1,0 +1,7 @@
+rendered/
+validation-raw/
+__pycache__/
+*.tfplan
+protected-source-sha256.json
+validation-report.json
+terraform-*-rollback.diff

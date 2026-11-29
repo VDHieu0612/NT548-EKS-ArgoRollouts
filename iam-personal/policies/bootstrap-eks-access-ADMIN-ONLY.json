@@ -1,0 +1,112 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CreateApprovedPrincipal0",
+      "Effect": "Allow",
+      "Action": [
+        "eks:CreateAccessEntry"
+      ],
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Condition": {
+        "Null": {
+          "eks:kubernetesGroups": "true"
+        },
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:RequestTag/Project": "nt548",
+          "aws:RequestTag/Environment": "feature-lab",
+          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
+          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/ManagedBy": "Terraform",
+          "eks:principalArn": "arn:aws:iam::ACCOUNT_ID:user/nt548-provisioner",
+          "eks:accessEntryType": "STANDARD"
+        }
+      }
+    },
+    {
+      "Sid": "CreateApprovedPrincipal1",
+      "Effect": "Allow",
+      "Action": [
+        "eks:CreateAccessEntry"
+      ],
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "eks:kubernetesGroups": [
+            "nt548-deployer"
+          ]
+        },
+        "Null": {
+          "eks:kubernetesGroups": "false"
+        },
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:RequestTag/Project": "nt548",
+          "aws:RequestTag/Environment": "feature-lab",
+          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
+          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/ManagedBy": "Terraform",
+          "eks:principalArn": "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-actions",
+          "eks:accessEntryType": "STANDARD"
+        }
+      }
+    },
+    {
+      "Sid": "RefreshAndRemoveApprovedEntries",
+      "Effect": "Allow",
+      "Action": [
+        "eks:DescribeAccessEntry",
+        "eks:UpdateAccessEntry",
+        "eks:DeleteAccessEntry",
+        "eks:ListAssociatedAccessPolicies"
+      ],
+      "Resource": [
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/role/ACCOUNT_ID/nt548-rollouts-lab-actions/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
+    },
+    {
+      "Sid": "TagApprovedEntries",
+      "Effect": "Allow",
+      "Action": [
+        "eks:TagResource"
+      ],
+      "Resource": [
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/role/ACCOUNT_ID/nt548-rollouts-lab-actions/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:RequestTag/Project": "nt548",
+          "aws:RequestTag/Environment": "feature-lab",
+          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
+          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/ManagedBy": "Terraform"
+        }
+      }
+    },
+    {
+      "Sid": "AssociateProvisionerClusterAdminOnly",
+      "Effect": "Allow",
+      "Action": [
+        "eks:AssociateAccessPolicy",
+        "eks:DisassociateAccessPolicy"
+      ],
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "eks:policyArn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy",
+          "eks:accessScope": "cluster"
+        }
+      }
+    }
+  ]
+}

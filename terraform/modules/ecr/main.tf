@@ -27,12 +27,12 @@ resource "aws_ecr_lifecycle_policy" "main" {
     rules = [
       {
         rulePriority = 1
-        description  = "Giữ lại tối đa ${var.max_image_count} images gần nhất"
-        selection = {
-          tagStatus   = "any"
-          countType   = "imageCountMoreThan"
-          countNumber = var.max_image_count
-        }
+        description  = var.expire_tagged_images ? "Legacy image-count retention" : "Expire only untagged images; retain all SHA images for rollback"
+        selection = merge({
+          tagStatus   = var.expire_tagged_images ? "any" : "untagged"
+          countType   = var.expire_tagged_images ? "imageCountMoreThan" : "sinceImagePushed"
+          countNumber = var.expire_tagged_images ? var.max_image_count : var.untagged_retention_days
+        }, var.expire_tagged_images ? {} : { countUnit = "days" })
         action = {
           type = "expire"
         }

@@ -39,3 +39,14 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "expire_tagged_images" {
+  description = "Legacy count-based tagged expiry; disable for environments needing rollback retention."
+  type        = bool
+  default     = true
+}
+
+variable "untagged_retention_days" {
+  type    = number
+  default = 7
+}

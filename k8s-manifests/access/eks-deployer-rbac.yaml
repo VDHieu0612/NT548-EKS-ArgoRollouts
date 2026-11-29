@@ -1,0 +1,134 @@
+# Admin-reviewed prerequisite. Do not include this file in application apply loops.
+# Map the actual IAM role/user to group nt548-deployer via EKS access entry or aws-auth.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nt548-deployer
+  namespace: app
+rules:
+  - apiGroups: ['']
+    resources: [services]
+    verbs: [get, list, watch, create, patch, update]
+  - apiGroups: ['']
+    resources: [pods, events]
+    verbs: [get, list, watch]
+  - apiGroups: ['']
+    resources: [pods/exec]
+    verbs: [get, create]
+  - apiGroups: ['']
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, patch, update]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch, create, patch, update]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [get, list, watch, create, patch, update]
+  - apiGroups: [argoproj.io]
+    resources: [analysisruns]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nt548-deployer
+  namespace: app
+subjects:
+  - kind: Group
+    name: nt548-deployer
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: nt548-deployer
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nt548-preflight-reader
+rules:
+  - apiGroups: ['']
+    resources: [namespaces]
+    resourceNames: [app]
+    verbs: [get]
+  - apiGroups: ['']
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingressclasses]
+    resourceNames: [nginx]
+    verbs: [get]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    resourceNames: [rollouts.argoproj.io]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nt548-preflight-reader
+subjects:
+  - kind: Group
+    name: nt548-deployer
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: nt548-preflight-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nt548-controller-reader
+  namespace: argo-rollouts
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nt548-controller-reader
+  namespace: argo-rollouts
+subjects:
+  - kind: Group
+    name: nt548-deployer
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: nt548-controller-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nt548-controller-reader
+  namespace: ingress-nginx
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list]
+  - apiGroups: ['']
+    resources: [services]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nt548-controller-reader
+  namespace: ingress-nginx
+subjects:
+  - kind: Group
+    name: nt548-deployer
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: nt548-controller-reader
+  apiGroup: rbac.authorization.k8s.io

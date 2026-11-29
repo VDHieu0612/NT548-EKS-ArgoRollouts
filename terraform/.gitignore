@@ -1,0 +1,4 @@
+*.tfvars.json
+*.tfplan
+*.plan
+!.terraform.lock.hcl

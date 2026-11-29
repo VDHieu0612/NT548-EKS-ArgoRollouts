@@ -1,0 +1,236 @@
+name: Backend CI/CD
+
+"on":
+  push:
+    branches: [main, feat/eks-argo-rollouts-cicd]
+    paths: &paths
+      - 'app/backend/**'
+      - '.github/workflows/ci-backend.yml'
+      - 'k8s-manifests/tests/**'
+      - 'k8s-manifests/scripts/**'
+      - 'k8s-manifests/config/**'
+  pull_request:
+    branches: [main, feat/eks-argo-rollouts-cicd]
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'bootstrap publishes V1 only; release publishes and may deploy; deploy-existing uses committed images'
+        type: choice
+        default: bootstrap
+        options: [bootstrap, release, deploy-existing]
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  IMAGE_PLATFORM: linux/amd64
+
+jobs:
+  request:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      operation: ${{ steps.mode.outputs.operation }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Resolve branch-local pipeline request
+        id: mode
+        env:
+          MANUAL_OPERATION: ${{ inputs.operation }}
+        run: python3 -B k8s-manifests/scripts/read_request.py --component backend
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mongodb:
+        image: mongo:7.0.16
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'quit(db.adminCommand({ping:1}).ok ? 0 : 1)'"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017/wanderlust_ci
+      PORT: '5000'
+      REDIS_URL: ''
+    defaults:
+      run:
+        shell: bash
+        working-directory: app/backend
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/backend/package-lock.json
+      - name: Validate contracts, regression tests, schemas and workflows
+        working-directory: .
+        run: |
+          python3 -m venv "$RUNNER_TEMP/validation"
+          "$RUNNER_TEMP/validation/bin/pip" install -r k8s-manifests/tests/requirements.txt
+          "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/validate.py
+          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s k8s-manifests/tests -p 'test_*.py' -v
+          "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/scripts/install_tools.py --directory "$RUNNER_TEMP/nt548-tools"
+          "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/schema_check.py --kubeconform "$RUNNER_TEMP/nt548-tools/kubeconform"
+          "$RUNNER_TEMP/nt548-tools/actionlint" .github/workflows/ci-backend.yml .github/workflows/ci-frontend.yml
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify failure detection and seed boundaries
+        env:
+          NT548_JEST_NODE_MODULES: ${{ github.workspace }}/app/backend/node_modules
+        run: node --test ../../k8s-manifests/tests/test-jest-guard.cjs ../../k8s-manifests/tests/test-seed-guard.cjs
+      - name: Seed isolated MongoDB fixture
+        run: node ../../k8s-manifests/tests/seed-backend.cjs
+      - name: Run full npm test and verify Jest results
+        run: node ../../k8s-manifests/tests/run-backend-tests.cjs
+
+  publish:
+    needs: [request, test]
+    if: >-
+      github.event_name != 'pull_request' &&
+      ((github.ref == 'refs/heads/main' && vars.AWS_PUBLISH_ENABLED == 'true') ||
+       (github.ref == 'refs/heads/feat/eks-argo-rollouts-cicd' && vars.FEATURE_AWS_PUBLISH_ENABLED == 'true')) &&
+      contains(fromJSON('["bootstrap","release"]'), needs.request.outputs.operation)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: ${{ github.ref_name == 'main' && 'aws-publish' || 'feature-aws-publish' }}
+    env:
+      DEPLOY_BRANCH: ${{ github.ref_name }}
+    concurrency:
+      group: ecr-backend-${{ github.ref_name }}-${{ github.sha }}
+      cancel-in-progress: false
+    outputs:
+      source_sha: ${{ steps.publish.outputs.source_sha }}
+      repository_fingerprint: ${{ steps.publish.outputs.repository_fingerprint }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require configured publish and manifest permissions
+        env:
+          ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          SECRET_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          MANIFEST_PUSH_ENABLED: ${{ (github.ref_name == 'main' && vars.MANIFEST_PUSH_ENABLED == 'true') || (github.ref_name == 'feat/eks-argo-rollouts-cicd' && vars.FEATURE_MANIFEST_PUSH_ENABLED == 'true') }}
+        run: |
+          test -n "$ACCESS_KEY" && test -n "$SECRET_KEY" && test -n "$SESSION_TOKEN"
+          test "$MANIFEST_PUSH_ENABLED" = true
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5 commit
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+          unset-current-credentials: true
+          mask-aws-account-id: true
+      - name: Prepare Python runtime
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cloud"
+          "$RUNNER_TEMP/cloud/bin/pip" install -r k8s-manifests/tests/requirements.txt
+      - name: Build from source SHA and publish to ECR
+        id: publish
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+          ECR_PREFIX: ${{ vars.ECR_PREFIX }}
+          ECR_BACKEND_URI: ${{ vars.ECR_BACKEND_URI }}
+          ECR_FRONTEND_URI: ${{ vars.ECR_FRONTEND_URI }}
+          VITE_API_PATH: ${{ vars.VITE_API_PATH || '' }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: '"$RUNNER_TEMP/cloud/bin/python" -B k8s-manifests/scripts/cloud.py publish --component backend --source-sha "$SOURCE_SHA"'
+
+  manifest:
+    needs: publish
+    if: needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ github.ref_name == 'main' && 'manifest-write' || 'feature-manifest-write' }}
+    env:
+      DEPLOY_BRANCH: ${{ github.ref_name }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Prepare Python runtime
+        run: |
+          python3 -m venv "$RUNNER_TEMP/writer"
+          "$RUNNER_TEMP/writer/bin/pip" install -r k8s-manifests/tests/requirements.txt
+      - name: Update only the published image on fresh source branch
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+          ECR_PREFIX: ${{ vars.ECR_PREFIX }}
+          ECR_BACKEND_URI: ${{ vars.ECR_BACKEND_URI }}
+          ECR_FRONTEND_URI: ${{ vars.ECR_FRONTEND_URI }}
+          VITE_API_PATH: ${{ vars.VITE_API_PATH || '' }}
+          SOURCE_SHA: ${{ needs.publish.outputs.source_sha }}
+          SOURCE_BRANCH: ${{ github.ref_name }}
+          REPOSITORY_FINGERPRINT: ${{ needs.publish.outputs.repository_fingerprint }}
+        run: '"$RUNNER_TEMP/writer/bin/python" -B k8s-manifests/scripts/git_writer.py --component backend --source-sha "$SOURCE_SHA" --branch "$SOURCE_BRANCH" --repository-fingerprint "$REPOSITORY_FINGERPRINT"'
+
+  deploy:
+    needs: [request, test, manifest]
+    if: >-
+      always() && needs.test.result == 'success' &&
+      github.event_name != 'pull_request' &&
+      ((github.ref == 'refs/heads/main' && vars.CD_ENABLED == 'true') ||
+       (github.ref == 'refs/heads/feat/eks-argo-rollouts-cicd' && vars.FEATURE_CD_ENABLED == 'true')) &&
+      (needs.request.outputs.operation == 'deploy-existing' ||
+       (needs.request.outputs.operation == 'release' && needs.manifest.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: ${{ github.ref_name == 'main' && 'eks-app' || 'feature-eks-app' }}
+    env:
+      DEPLOY_BRANCH: ${{ github.ref_name }}
+    # Pending jobs may coalesce. Every job reconciles BOTH components from latest source branch.
+    concurrency:
+      group: eks-app-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Require temporary AWS credentials
+        env:
+          ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          SECRET_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+        run: test -n "$ACCESS_KEY" && test -n "$SECRET_KEY" && test -n "$SESSION_TOKEN"
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5 commit
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+          unset-current-credentials: true
+          mask-aws-account-id: true
+      - name: Prepare Python and matching kubectl
+        run: |
+          python3 -m venv "$RUNNER_TEMP/deploy"
+          "$RUNNER_TEMP/deploy/bin/pip" install -r k8s-manifests/tests/requirements.txt
+          "$RUNNER_TEMP/deploy/bin/python" -B k8s-manifests/scripts/install_tools.py --directory "$RUNNER_TEMP/nt548-tools" --kubectl
+          echo "$RUNNER_TEMP/nt548-tools" >> "$GITHUB_PATH"
+      - name: Preflight, render, server dry-run and apply latest desired state
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+          ECR_PREFIX: ${{ vars.ECR_PREFIX }}
+          ECR_BACKEND_URI: ${{ vars.ECR_BACKEND_URI }}
+          ECR_FRONTEND_URI: ${{ vars.ECR_FRONTEND_URI }}
+          VITE_API_PATH: ${{ vars.VITE_API_PATH || '' }}
+        run: '"$RUNNER_TEMP/deploy/bin/python" -B k8s-manifests/scripts/cloud.py deploy'

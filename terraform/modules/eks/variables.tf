@@ -55,3 +55,36 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "authentication_mode" {
+  type    = string
+  default = "CONFIG_MAP"
+  validation {
+    condition     = contains(["CONFIG_MAP", "API_AND_CONFIG_MAP", "API"], var.authentication_mode)
+    error_message = "Unsupported EKS authentication mode."
+  }
+}
+
+variable "bootstrap_creator_admin_permissions" {
+  type    = bool
+  default = true
+}
+
+variable "access_principals" {
+  type = map(object({
+    principal_arn     = string
+    kubernetes_groups = list(string)
+    administrator     = bool
+  }))
+  default = {}
+}
+
+variable "public_access_cidrs" {
+  type    = list(string)
+  default = ["0.0.0.0/0"]
+}
+
+variable "node_ami_type" {
+  type    = string
+  default = null
+}

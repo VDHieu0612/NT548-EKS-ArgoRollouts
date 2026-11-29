@@ -1,0 +1,58 @@
+HOÀN TÁC RIÊNG THAY ĐỔI CỦA NHIỆM VỤ IAM CÁ NHÂN
+30/11/2026 — feat/eks-argo-rollouts-cicd
+
+Đã kiểm tra git status và diff trước khi hoàn tác. Không reset --hard, checkout
+file theo HEAD, clean, commit, push hoặc merge.
+
+Khôi phục đúng nội dung source đã đọc trước khi nhiệm vụ này sửa:
+1. terraform/modules/eks/main.tf: bỏ locals/precreated_role_arns, bỏ count mới thêm,
+   trả tham chiếu IAM role/attachments về không có [0]. Giữ access_config,
+   public_access_cidrs và node_ami_type do thay đổi có trước cung cấp.
+2. terraform/modules/eks/variables.tf: chỉ bỏ variable precreated_role_arns mới thêm.
+   Giữ các variables auth/access/public CIDR/AMI có trước.
+3. terraform/environments/feature/core/iam.tf: khôi phục từ bản nội dung gốc mà chính
+   nhiệm vụ này đã sao chép vào bootstrap-iam/ci.tf; bỏ remote_state/bootstrap check.
+4. terraform/environments/feature/core/main.tf: khôi phục access_principals map
+   provisioner/ci; bỏ precreated_role_arns và access_principals={} mới thêm.
+5. terraform/environments/feature/core/outputs.tf: khôi phục output ci_policy_arns
+   tham chiếu aws_iam_policy.ci của core.
+
+Đã xóa riêng 10 file mới do nhiệm vụ này tạo, sau khi xác nhận đường dẫn:
+terraform/modules/eks/moved.tf
+terraform/environments/feature/bootstrap-iam/ci.tf
+terraform/environments/feature/bootstrap-iam/main.tf
+terraform/environments/feature/bootstrap-iam/outputs.tf
+terraform/environments/feature/bootstrap-iam/providers.tf
+terraform/environments/feature/bootstrap-iam/roles.tf
+terraform/environments/feature/bootstrap-iam/variables.tf
+terraform/environments/feature/access-bootstrap/main.tf
+terraform/environments/feature/access-bootstrap/providers.tf
+terraform/environments/feature/access-bootstrap/variables.tf
+Hai thư mục mới được xóa bằng thao tác chỉ thành công nếu thư mục rỗng;
+không xóa recursive hoặc xóa file không nằm trong danh sách trên.
+
+Giữ nguyên các thay đổi đã tồn tại trước nhiệm vụ: workflows, k8s-manifests,
+terraform/environments/dev/main.tf, modules/ecr/*, modules/vpc/main.tf, các phần
+EKS access/configuration nêu trên, modules/eks/access.tf và toàn bộ feature roots
+cùng lockfiles/input mà người dùng đã có. Không sửa AGENT_IMPLEMENTATION_GUIDE.md.
+
+Git diff tracked Terraform sau hoàn tác:
+environments/dev/main.tf: 2 dòng diff;
+modules/ecr/main.tf: 12 dòng diff;
+modules/ecr/variables.tf: 11 dòng thêm;
+modules/eks/main.tf: 7 dòng thêm;
+modules/eks/variables.tf: 33 dòng thêm;
+modules/vpc/main.tf: 10 dòng diff.
+Đây là các thay đổi có trước, không hoàn tác theo HEAD.
+
+File feature chưa được Git track nên git diff đơn thuần không hiển thị nội dung;
+việc khôi phục dựa trên source đã đọc và các phép sửa chính xác trong tool history.
+terraform-before-rollback.diff giữ diff hai tracked EKS files trước hoàn tác;
+terraform-after-rollback.diff giữ diff tracked Terraform sau hoàn tác.
+protected-source-sha256.json ghi hash 65 source files sau hoàn tác, trước khi tạo
+policy; validator xác nhận các file này không đổi trong phần công việc tiếp theo.
+Hash này không phải snapshot đã thu trước sai sót, và không thay thế bằng chứng
+tool history khi khôi phục những file feature chưa được Git track.
+Các file snapshot/report/diff trên chỉ lưu local và được ignore khi push GitHub.
+
+Sau hoàn tác, mọi file mới của nhiệm vụ chỉ nằm trong iam-personal/.
