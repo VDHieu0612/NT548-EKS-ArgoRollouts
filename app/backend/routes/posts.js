@@ -7,6 +7,7 @@ import {
   getLatestPostsHandler,
   getPostByCategoryHandler,
   getPostByIdHandler,
+  searchPostsHandler,
   updatePostHandler,
 } from '../controllers/posts-controller.js';
 import { REDIS_KEYS } from '../utils/constants.js';
@@ -25,6 +26,9 @@ router.get('/featured', cacheHandler(REDIS_KEYS.FEATURED_POSTS), getFeaturedPost
 
 // Route to get posts by category
 router.get('/categories/:category', getPostByCategoryHandler);
+
+// Search posts by title, author, or description
+router.get('/search', searchPostsHandler);
 
 // Route for fetching the latest posts
 router.get('/latest', cacheHandler(REDIS_KEYS.LATEST_POSTS), getLatestPostsHandler);

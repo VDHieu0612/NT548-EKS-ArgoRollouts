@@ -6,6 +6,7 @@ import {
   getLatestPostsHandler,
   getPostByCategoryHandler,
   getPostByIdHandler,
+  searchPostsHandler,
   updatePostHandler,
 } from '../../../controllers/posts-controller.js';
 import Post from '../../../models/post.js';
@@ -194,6 +195,110 @@ describe('getPostByCategoryHandler', () => {
 
     expect(res.status).toHaveBeenCalledWith(HTTP_STATUS.INTERNAL_SERVER_ERROR);
     expect(res.json).toHaveBeenCalledWith({ message: RESPONSE_MESSAGES.COMMON.INTERNAL_SERVER_ERROR });
+  });
+});
+
+describe('searchPostsHandler', () => {
+  const createSearchResponse = () => {
+    const response = {
+      status: jest.fn(),
+      json: jest.fn(),
+    };
+    response.status.mockReturnValue(response);
+    response.json.mockReturnValue(response);
+    return response;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('searches title, author, and description without requiring a category', async () => {
+    const posts = [createPostObject()];
+    Post.find.mockResolvedValueOnce(posts);
+    const response = createSearchResponse();
+
+    await searchPostsHandler(
+      { query: { q: '  summer  ' } },
+      response
+    );
+
+    const filter = Post.find.mock.calls[0][0];
+    expect(filter.$or).toHaveLength(3);
+    expect(filter.$or.map((field) => Object.keys(field)[0])).toEqual([
+      'title',
+      'authorName',
+      'description',
+    ]);
+    expect(filter.$or[0].title.source).toBe('summer');
+    expect(filter.$or[0].title.flags).toBe('i');
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.OK);
+    expect(response.json).toHaveBeenCalledWith(posts);
+  });
+
+  it('combines a partial search with the selected category', async () => {
+    Post.find.mockResolvedValueOnce([]);
+    const response = createSearchResponse();
+
+    await searchPostsHandler(
+      { query: { q: 'hiking', category: validCategories[1] } },
+      response
+    );
+
+    expect(Post.find).toHaveBeenCalledWith({
+      $and: [
+        {
+          $or: [
+            { title: expect.any(RegExp) },
+            { authorName: expect.any(RegExp) },
+            { description: expect.any(RegExp) },
+          ],
+        },
+        { categories: validCategories[1] },
+      ],
+    });
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.OK);
+    expect(response.json).toHaveBeenCalledWith([]);
+  });
+
+  it('escapes regex special characters in the search term', async () => {
+    Post.find.mockResolvedValueOnce([]);
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: 'a.*[b]' } }, response);
+
+    expect(Post.find.mock.calls[0][0].$or[0].title.source).toBe('a\\.\\*\\[b\\]');
+  });
+
+  it('rejects a missing search term', async () => {
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: '  ' } }, response);
+
+    expect(Post.find).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.BAD_REQUEST);
+  });
+
+  it('rejects an invalid category', async () => {
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: 'hiking', category: 'Unknown' } }, response);
+
+    expect(Post.find).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.BAD_REQUEST);
+    expect(response.json).toHaveBeenCalledWith({
+      message: RESPONSE_MESSAGES.POSTS.INVALID_CATEGORY,
+    });
+  });
+
+  it('returns an internal server error when the database query fails', async () => {
+    Post.find.mockRejectedValueOnce(new Error('database unavailable'));
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: 'hiking' } }, response);
+
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.INTERNAL_SERVER_ERROR);
+    expect(response.json).toHaveBeenCalledWith({ message: 'database unavailable' });
   });
 });
 

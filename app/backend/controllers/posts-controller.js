@@ -99,6 +99,43 @@ export const getPostByCategoryHandler = async (req, res) => {
   }
 };
 
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const searchPostsHandler = async (req, res) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const category = typeof req.query.category === 'string' ? req.query.category : '';
+
+    if (!query) {
+      return res.status(HTTP_STATUS.BAD_REQUEST).json({ message: 'Search query is required.' });
+    }
+
+    if (category && !validCategories.includes(category)) {
+      return res
+        .status(HTTP_STATUS.BAD_REQUEST)
+        .json({ message: RESPONSE_MESSAGES.POSTS.INVALID_CATEGORY });
+    }
+
+    const searchRegex = new RegExp(escapeRegex(query), 'i');
+    const filters = [
+      {
+        $or: [
+          { title: searchRegex },
+          { authorName: searchRegex },
+          { description: searchRegex },
+        ],
+      },
+    ];
+
+    if (category) filters.push({ categories: category });
+
+    const posts = await Post.find(filters.length === 1 ? filters[0] : { $and: filters });
+    return res.status(HTTP_STATUS.OK).json(posts);
+  } catch (err) {
+    return res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err.message });
+  }
+};
+
 export const getLatestPostsHandler = async (req, res) => {
   try {
     const latestPosts = await Post.find().sort({ timeOfPost: -1 });

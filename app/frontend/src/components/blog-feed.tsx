@@ -6,30 +6,53 @@ import { FeaturedPostCardSkeleton } from '@/components/skeletons/featured-post-c
 import { LatestPostCardSkeleton } from '@/components/skeletons/latest-post-card-skeleton';
 import CategoryPill from '@/components/category-pill';
 import { categories } from '@/utils/category-colors';
+import type Post from '@/types/post-type';
 
 export default function BlogFeed() {
   const [selectedCategory, setSelectedCategory] = useState('featured');
-  const [posts, setPosts] = useState([]);
-  const [latestPosts, setLatestPosts] = useState([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [latestPosts, setLatestPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchInput, setSearchInput] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    let categoryEndpoint =
-      selectedCategory === 'featured'
-        ? '/api/posts/featured'
-        : `/api/posts/categories/${selectedCategory}`;
-
+    let active = true;
     setLoading(true);
-    api
-      .get(categoryEndpoint)
+    setError('');
+
+    const request = submittedQuery
+      ? api.get('/api/posts/search', {
+          params: {
+            q: submittedQuery,
+            ...(selectedCategory !== 'featured' ? { category: selectedCategory } : {}),
+          },
+        })
+      : api.get(
+          selectedCategory === 'featured'
+            ? '/api/posts/featured'
+            : `/api/posts/categories/${selectedCategory}`
+        );
+
+    request
       .then((response) => {
-        setPosts(response.data);
-        setLoading(false);
+        if (active) setPosts(response.data);
       })
-      .catch((error) => {
-        console.error(error);
+      .catch(() => {
+        if (active) {
+          setPosts([]);
+          setError('Unable to load posts. Please try again.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
-  }, [selectedCategory]);
+
+    return () => {
+      active = false;
+    };
+  }, [selectedCategory, submittedQuery]);
 
   useEffect(() => {
     api
@@ -42,26 +65,62 @@ export default function BlogFeed() {
       });
   }, []);
 
+  const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const query = searchInput.trim();
+    setSubmittedQuery(query);
+    if (!query) setSearchInput('');
+  };
+
+  const heading = submittedQuery
+    ? `Post related to "${submittedQuery}"${
+        selectedCategory !== 'featured' ? ` and "${selectedCategory}"` : ''
+      }`
+    : selectedCategory === 'featured'
+      ? 'Featured Posts'
+      : `Posts related to "${selectedCategory}"`;
+
   return (
     <div className="mx-auto my-6">
       <div className="-mx-4 flex flex-wrap">
         <div className="w-full p-4 md:w-2/3">
+          <form onSubmit={handleSearch} className="mb-6 flex gap-2">
+            <label className="sr-only" htmlFor="post-search">
+              Search posts
+            </label>
+            <input
+              id="post-search"
+              type="search"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="Search title, author, or content"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-light-secondary dark:border-dark-secondary dark:bg-dark-card dark:text-dark-secondary"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-light-primary px-4 py-2 font-medium text-white hover:bg-light-primary/80 dark:bg-dark-primary dark:text-dark-card"
+            >
+              Search
+            </button>
+          </form>
           <div className="-mb-1 cursor-text text-base tracking-wide text-slate-500 dark:text-dark-tertiary">
             What's hot?
           </div>
           <h1 className="mb-2 cursor-text text-xl font-semibold dark:text-dark-primary">
-            {selectedCategory === 'featured'
-              ? 'Featured Posts'
-              : `Posts related to "${selectedCategory}"`}
+            {heading}
           </h1>
           <div className="flex flex-col gap-6">
-            {posts.length === 0 || loading == true
+            {loading
               ? Array(5)
                   .fill(0)
                   .map((_, index) => <FeaturedPostCardSkeleton key={index} />)
-              : posts
-                  .slice(0, 5)
-                  .map((post, index) => <FeaturedPostCard key={index} post={post} />)}
+              : error
+                ? <p role="alert">{error}</p>
+                : posts.length === 0
+                  ? <p>No posts found.</p>
+                  : (submittedQuery ? posts : posts.slice(0, 5)).map((post, index) => (
+                      <FeaturedPostCard key={post._id || index} post={post} />
+                    ))}
           </div>
         </div>
         <div className="w-full p-4 md:w-1/3">
