@@ -1,0 +1,33 @@
+# Prometheus scrapes backend /metrics through the two backend Services (label app: backend):
+# backend-stable and backend-canary. Every series gets service="<Service name>", which is how
+# AnalysisTemplate success-rate judges only the canary (service-name: backend-canary).
+#
+# During a canary, Argo Rollouts adds the revision hash to each Service selector, so
+# backend-canary contains only canary Pods. Outside a rollout both Services select the same
+# Pods, so each Pod is scraped twice (once per Service); dashboards de-duplicate by pod.
+#
+# terraform/environments/* set serviceMonitorSelectorNilUsesHelmValues=false, so Prometheus
+# selects every ServiceMonitor; release: prometheus is kept so it also works with chart defaults.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend
+  namespace: app
+  labels:
+    app: backend
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app: backend
+  namespaceSelector:
+    matchNames:
+      - app
+  # Also copy the revision hash of each Pod, for the per-revision dashboard panel.
+  podTargetLabels:
+    - rollouts-pod-template-hash
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
