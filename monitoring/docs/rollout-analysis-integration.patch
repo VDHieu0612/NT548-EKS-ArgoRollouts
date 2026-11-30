@@ -1,0 +1,48 @@
+diff --git a/k8s-manifests/rollouts/backend-canary.yaml b/k8s-manifests/rollouts/backend-canary.yaml
+index 6abd56f..d7b5e37 100644
+--- a/k8s-manifests/rollouts/backend-canary.yaml
++++ b/k8s-manifests/rollouts/backend-canary.yaml
+@@ -63,6 +63,16 @@ spec:
+       trafficRouting:
+         nginx:
+           stableIngress: backend-ingress
++      # Background analysis: AnalysisTemplate success-rate (monitoring/analysis-templates,
++      # apply it to the cluster first). Starts at the pause after setWeight 10 and keeps
++      # measuring through the manual pauses; success rate < 95% aborts back to stable.
++      analysis:
++        templates:
++          - templateName: success-rate
++        startingStep: 1
++        args:
++          - name: service-name
++            value: backend-canary
+       steps:
+         - setWeight: 10
+         - pause: {}
+diff --git a/k8s-manifests/services/services.yaml b/k8s-manifests/services/services.yaml
+index bd77f6f..e2d3817 100644
+--- a/k8s-manifests/services/services.yaml
++++ b/k8s-manifests/services/services.yaml
+@@ -1,4 +1,5 @@
+-# Port name "http" is provisional until Minh confirms the ServiceMonitor interface.
++# Port name "http" confirmed by monitoring/prometheus/servicemonitor.yaml (endpoint port: http).
++# Keep label app: backend on both backend Services: the ServiceMonitor selects them by it.
+ # Argo Rollouts owns revision hash selectors; do not pin a revision here.
+ apiVersion: v1
+ kind: Service
+diff --git a/k8s-manifests/tests/validate.py b/k8s-manifests/tests/validate.py
+index d89ec08..d9ea43c 100644
+--- a/k8s-manifests/tests/validate.py
++++ b/k8s-manifests/tests/validate.py
+@@ -69,7 +69,10 @@ def validate(root):
+             require(canary["stableService"] == "backend-stable" and canary["canaryService"] == "backend-canary", "Canary Services")
+             require(canary["trafficRouting"] == {"nginx": {"stableIngress": "backend-ingress"}}, "Canary router")
+             require(canary["steps"] == [step for weight in (10, 30, 60, 100) for step in ({"setWeight": weight}, {"pause": {}})], "Canary manual steps")
+-            require("analysis" not in canary and all("analysis" not in step for step in canary["steps"]), "No fake AnalysisTemplate")
++            require(canary.get("analysis") == {"templates": [{"templateName": "success-rate"}], "startingStep": 1,
++                    "args": [{"name": "service-name", "value": "backend-canary"}]},
++                    "Background analysis must use monitoring/analysis-templates success-rate on backend-canary")
++            require(all("analysis" not in step for step in canary["steps"]), "Manual pauses stay; analysis runs in background")
+             env = {e["name"]: e["value"] for e in container["env"]}
+             require(env["MONGODB_URI"] == "mongodb://mongodb:27017/wanderlust", "Internal MongoDB URI")
+         else:
