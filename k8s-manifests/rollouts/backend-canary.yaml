@@ -63,6 +63,16 @@ spec:
       trafficRouting:
         nginx:
           stableIngress: backend-ingress
+      # Background analysis: AnalysisTemplate success-rate (monitoring/analysis-templates,
+      # apply it to the cluster first). Starts at the pause after setWeight 10 and keeps
+      # measuring through the manual pauses; success rate < 95% aborts back to stable.
+      analysis:
+        templates:
+          - templateName: success-rate
+        startingStep: 1
+        args:
+          - name: service-name
+            value: backend-canary
       steps:
         - setWeight: 10
         - pause: {}

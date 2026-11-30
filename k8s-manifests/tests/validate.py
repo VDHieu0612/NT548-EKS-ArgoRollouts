@@ -69,7 +69,10 @@ def validate(root):
             require(canary["stableService"] == "backend-stable" and canary["canaryService"] == "backend-canary", "Canary Services")
             require(canary["trafficRouting"] == {"nginx": {"stableIngress": "backend-ingress"}}, "Canary router")
             require(canary["steps"] == [step for weight in (10, 30, 60, 100) for step in ({"setWeight": weight}, {"pause": {}})], "Canary manual steps")
-            require("analysis" not in canary and all("analysis" not in step for step in canary["steps"]), "No fake AnalysisTemplate")
+            require(canary.get("analysis") == {"templates": [{"templateName": "success-rate"}], "startingStep": 1,
+                    "args": [{"name": "service-name", "value": "backend-canary"}]},
+                    "Background analysis must use monitoring/analysis-templates success-rate on backend-canary")
+            require(all("analysis" not in step for step in canary["steps"]), "Manual pauses stay; analysis runs in background")
             env = {e["name"]: e["value"] for e in container["env"]}
             require(env["MONGODB_URI"] == "mongodb://mongodb:27017/wanderlust", "Internal MongoDB URI")
         else:
