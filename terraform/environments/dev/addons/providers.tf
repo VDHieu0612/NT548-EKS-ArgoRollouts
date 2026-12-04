@@ -1,6 +1,6 @@
 terraform {
   required_version = ">= 1.9, < 2.0"
-  backend "local" { path = "feature-addons.tfstate" }
+  backend "local" { path = "dev-addons.tfstate" }
   required_providers {
     helm = {
       source  = "hashicorp/helm"
@@ -15,7 +15,7 @@ terraform {
 
 data "terraform_remote_state" "core" {
   backend = "local"
-  config  = { path = "${path.module}/../core/feature-core.tfstate" }
+  config  = { path = "${path.module}/../core/dev-core.tfstate" }
 }
 
 provider "helm" {

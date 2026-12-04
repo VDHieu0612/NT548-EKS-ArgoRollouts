@@ -85,18 +85,22 @@ def validate(root):
         triggers = workflow["on"]
         require(set(triggers) == {"push", "pull_request", "workflow_dispatch"}, "Unexpected workflow events")
         for event in (triggers["push"], triggers["pull_request"]):
-            require(event["branches"] == ["main", "feat/eks-argo-rollouts-cicd"], "CI must target only the two authorized source branches")
+            require("branches" not in event, "Every branch and PR must receive CI checks")
             require(set(event["paths"]) == {f"app/{component}/**", f".github/workflows/ci-{component}.yml", "k8s-manifests/tests/**", "k8s-manifests/scripts/**", "k8s-manifests/config/**"}, "Path filters must avoid manifest loops")
         jobs = workflow["jobs"]
         require(jobs[job_id]["defaults"]["run"]["working-directory"] == f"app/{component}", "Wrong build directory")
         require(jobs["publish"]["needs"] == ["request", job_id] and jobs["manifest"]["needs"] == "publish", "Quality gate ordering")
+        require(jobs["manifest"].get("if") == "needs.publish.result == 'success' && vars.MANIFEST_PUSH_ENABLED == 'true'", "Writer must require publish success and its own gate")
         require(jobs["manifest"].get("permissions") == {"contents": "write"}, "Only manifest job needs Git write")
-        require(jobs["deploy"]["concurrency"] == {"group": "eks-app-${{ github.ref_name }}", "cancel-in-progress": False}, "Serialize deployment of latest combined state")
-        require("AWS_PUBLISH_ENABLED" in jobs["publish"]["if"] and "refs/heads/main" in jobs["publish"]["if"], "Publish must be branch-scoped and opt-in")
-        require("CD_ENABLED" in jobs["deploy"]["if"] and "needs.request.outputs.operation" in jobs["deploy"]["if"] and "pull_request" in jobs["deploy"]["if"], "CD must be opt-in, no bootstrap or PR deploy")
+        require(jobs["deploy"]["concurrency"] == {"group": "nt548-dev-app", "cancel-in-progress": False}, "Serialize deployment of latest combined state")
+        publish_gate = " ".join(jobs["publish"]["if"].split())
+        deploy_gate = " ".join(jobs["deploy"]["if"].split())
+        require(publish_gate == "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_PUBLISH_ENABLED == 'true' && contains(fromJSON('[\"bootstrap\",\"release\"]'), needs.request.outputs.operation)", "Publish must be main-only, gated and exclude PRs")
+        require(deploy_gate == f"!cancelled() && needs.{job_id}.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CD_ENABLED == 'true' && (needs.request.outputs.operation == 'deploy-existing' || (needs.request.outputs.operation == 'release' && needs.manifest.result == 'success'))", "Deploy must be main-only, gated and exclude PRs/bootstrap/cancelled runs")
+        require("FEATURE_" not in str(workflow) and "secrets.AWS_" not in str(workflow), "Legacy feature gates or AWS secrets are forbidden")
         for name, job in jobs.items():
             if name != "manifest":
-                require(job.get("permissions", {"contents": "read"}) == {"contents": "read"}, "Only manifest job may write Git")
+                require(job.get("permissions", {"contents": "read"}) == ({"contents": "read", "id-token": "write"} if name in ("publish", "deploy") else {"contents": "read"}), "Only cloud jobs may request OIDC; only manifest may write Git")
             for step in job["steps"]:
                 require("continue-on-error" not in step, "Do not bypass CI failures")
                 if "uses" in step:
@@ -104,16 +108,14 @@ def validate(root):
                 if name in (job_id, "request"):
                     require("secrets." not in str(step), "Untrusted PR checks must not reference secrets")
             if name in ("publish", "manifest", "deploy"):
-                suffix = {"publish": "aws-publish", "manifest": "manifest-write", "deploy": "eks-app"}[name]
-                require(job.get("environment") == "${{ github.ref_name == 'main' && '" + suffix + "' || 'feature-" + suffix + "' }}", "Protected environments must separate branches")
-                require(job.get("env", {}).get("DEPLOY_BRANCH") == "${{ github.ref_name }}", "Cloud config must identify its source branch")
+                require(job.get("environment") == {"publish": "dev-publish", "manifest": None, "deploy": "dev-deploy"}[name], "Only the two dev Environments may be used")
+                require(job.get("env", {}).get("DEPLOY_BRANCH") == "main", "Cloud config must target main")
             if name in ("publish", "deploy"):
                 auth = next(s for s in job["steps"] if s.get("uses", "").startswith("aws-actions/"))
-                require(auth["with"].get("aws-session-token") == "${{ secrets.AWS_SESSION_TOKEN }}", "Temporary credentials require session token")
-        require("refs/heads/feat/eks-argo-rollouts-cicd" in jobs["publish"]["if"] and "FEATURE_AWS_PUBLISH_ENABLED" in jobs["publish"]["if"], "Feature publish flag/ref required")
-        require("FEATURE_CD_ENABLED" in jobs["deploy"]["if"], "Feature CD flag required")
+                require(auth["with"].get("role-to-assume") == "${{ vars.AWS_ROLE_ARN }}" and auth["with"].get("allowed-account-ids") == "${{ vars.AWS_ACCOUNT_ID }}", "OIDC must use the Environment role and expected account")
+                require(not any(k.startswith("aws-access") or k in ("aws-secret-access-key", "aws-session-token") for k in auth["with"]), "Static/session credentials are forbidden")
         checkout = next(s for s in jobs["deploy"]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
-        require(checkout["with"]["ref"] == "${{ github.ref_name }}", "Deploy must never checkout hardcoded main")
+        require(checkout["with"]["ref"] == "main", "Deploy must read latest main")
         require("--branch" in jobs["manifest"]["steps"][-1]["run"], "Writer must receive the source branch explicitly")
         require("--repository-fingerprint" in jobs["manifest"]["steps"][-1]["run"], "Writer must verify the publisher Environment receipt")
         for name in ("publish", "manifest", "deploy"):

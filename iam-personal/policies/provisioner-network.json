@@ -14,9 +14,9 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -34,9 +34,9 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -54,9 +54,9 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -74,9 +74,9 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -94,9 +94,9 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -114,9 +114,9 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -138,13 +138,13 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     },
     {
-      "Sid": "OperateFeatureNetwork",
+      "Sid": "OperateDevNetwork",
       "Effect": "Allow",
       "Action": [
         "ec2:ModifyVpcAttribute",
@@ -177,8 +177,8 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     },
@@ -198,14 +198,14 @@
       ],
       "Condition": {
         "StringLike": {
-          "aws:RequestTag/Name": "nt548-rollouts-lab-*"
+          "aws:RequestTag/Name": "nt548-dev-*"
         },
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform",
           "ec2:CreateAction": [
             "CreateVpc",
@@ -219,7 +219,7 @@
       }
     },
     {
-      "Sid": "MutableFeatureTags",
+      "Sid": "MutableDevTags",
       "Effect": "Allow",
       "Action": [
         "ec2:CreateTags",
@@ -246,8 +246,8 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     }

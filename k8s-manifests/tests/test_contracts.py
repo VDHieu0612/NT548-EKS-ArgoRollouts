@@ -53,6 +53,31 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Path filters"):
             validate(self.repo)
 
+    def test_feature_ref_cannot_replace_main_gate(self):
+        self.change(".github/workflows/ci-backend.yml", "refs/heads/main", "refs/heads/feature/demo")
+        with self.assertRaisesRegex(ValueError, "main-only"):
+            validate(self.repo)
+
+    def test_pr_exclusion_cannot_be_removed(self):
+        self.change(".github/workflows/ci-frontend.yml", "github.event_name != 'pull_request' &&", "")
+        with self.assertRaisesRegex(ValueError, "exclude PRs"):
+            validate(self.repo)
+
+    def test_wrong_environment_is_rejected(self):
+        self.change(".github/workflows/ci-backend.yml", "environment: dev-publish", "environment: other")
+        with self.assertRaisesRegex(ValueError, "two dev Environments"):
+            validate(self.repo)
+
+    def test_cancelled_run_must_not_force_deploy(self):
+        self.change(".github/workflows/ci-backend.yml", "!cancelled()", "always()")
+        with self.assertRaisesRegex(ValueError, "cancelled runs"):
+            validate(self.repo)
+
+    def test_untrusted_ci_cannot_request_oidc(self):
+        self.change(".github/workflows/ci-frontend.yml", "  build:\n", "  build:\n    permissions:\n      contents: read\n      id-token: write\n")
+        with self.assertRaisesRegex(ValueError, "Only cloud jobs"):
+            validate(self.repo)
+
 
 if __name__ == "__main__":
     unittest.main()

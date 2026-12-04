@@ -4,12 +4,25 @@
     {
       "Effect": "Allow",
       "Action": "eks:DescribeCluster",
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/CLUSTER_NAME"
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/CLUSTER_NAME",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
     },
     {
       "Effect": "Allow",
       "Action": "ecr:DescribeImages",
-      "Resource": ["arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend", "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"]
+      "Resource": [
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
     }
   ]
 }

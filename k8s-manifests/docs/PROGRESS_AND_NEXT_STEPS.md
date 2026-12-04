@@ -1,55 +1,75 @@
-# Tiến độ — feature branch, chưa cần merge main
+# Tiến độ tích hợp Monitoring và công việc còn lại
 
-Cập nhật 29/11/2026. Đã làm trên feat/eks-argo-rollouts-cicd hiện tại, không tạo thêm
-nhánh dự án. **Cấu hình local sẵn sàng review; ứng dụng cloud chưa E2E VERIFIED.**
+Cập nhật 04/12/2026. Dev/OIDC đã được người dùng commit tại `05f6d41`. Monitoring main
+`8675abe` đã merge vào feature bằng `ef42496`; các sửa tích hợp bổ sung còn local chưa
+commit. Không push, merge vào main, thay GitHub Settings hoặc thao tác AWS thật.
+Audit untracked được bảo toàn, không stage chung.
 
-## Đã hoàn thành
+## Checklist baseline đã xử lý ở source local
 
-| Phần | Kết quả |
-|---|---|
-| Terraform compatibility | ingress-nginx 4.15.1 cho 1.34, dev change tách review |
-| Feature isolation | Hai roots/states, VPC/EKS/ECR prefix/tags riêng |
-| IAM/EKS auth | Dedicated CI role hoặc existing opt-in; explicit provisioner admin, CI scoped group |
-| Namespace/RBAC | Terraform add-ons quản lý, CI không tự cấp quyền |
-| ECR rollback | Feature immutable, giữ SHA tags, chỉ untagged 7 ngày |
-| Branch CI/CD | Main + feature; ref xuyên suốt; feature writer không ghi main |
-| Cloud safety | Feature Environments/flags riêng; account/cluster/prefix/tag guards |
-| Dispatch workaround | Push control file/helper, không đổi default hoặc merge main |
-| Handoff | Từ account trống → core → add-ons → GitHub settings → V1 → kiểm thử/evidence |
+- [x] Kiểm tra status, HEAD, origin/main và remote SHA trước merge; đúng chiều vào feature.
+- [x] Giữ Core/Add-ons dev, hai roles/boundaries, main-only, hai Environments và security gates.
+- [x] Ghép analysis rules trong validate.py cùng rules OIDC/permissions/concurrency/gates;
+  regression và mutation tests kiểm cả hai, strict YAML từ chối analysis trùng.
+- [x] Ownership: provisioner triển khai SM/AT/dashboard sau Add-ons/CRDs/RBAC, trước app.
+  Helper mặc định render local; explicit server dry-run/apply thuộc operator.
+- [x] Preflight đọc SM/AT source/live spec, Prometheus query API; Deployer chỉ thêm GET
+  theo resourceNames, không tạo Monitoring hoặc đọc Secrets. Terraform RBAC chờ namespace.
+- [x] Review endpoint, labels/port, Prometheus selectors và Grafana sidecar ở chart pin.
+- [x] Giữ query/ngưỡng của Minh. Tests chứng minh fallback có thể pass khi mất metrics/
+  traffic; CI yêu cầu scrape UP, metrics, current-revision RPS và measurement sau window 2m.
+- [x] Path filters monitoring/** và app/access/instrumentation kích hoạt infra CI read-only;
+  app publish filters không mở rộng để tránh publish chỉ vì sửa Monitoring.
+- [x] Phân biệt Ready/manual pause, CI evidence và background AnalysisRun hoàn tất. Không
+  chờ vô hạn Successful tại pause, không auto-promote hoặc tự undo khi CI timeout/fail.
+- [x] Local regression bootstrap/writer/release/deploy-existing, missing prerequisites,
+  no traffic, stale/gapped evidence, analysis fail, manifest/schema và rollout guards.
+- [x] Sửa README/tests theo trạng thái đã tích hợp; patch giữ làm lịch sử, không chạy lại.
+- [x] Cleanup app → custom Monitoring objects → Add-ons/LoadBalancer → Core trong runbook.
+- [x] Cập nhật IMPLEMENTATION, RUNBOOK, TEST_REPORT và tài liệu Monitoring.
 
-Quality gates/manual promotion giữ nguyên. App/Dockerfile/monitoring không đổi, không
-Argo CD/controller trùng hoặc AnalysisTemplate giả. [IMPLEMENTATION.md](IMPLEMENTATION.md)
-chi tiết thiết kế, [TERRAFORM_PROPOSAL.md](TERRAFORM_PROPOSAL.md) chia nhóm Terraform,
-[RUNBOOK.md](RUNBOOK.md) hướng dẫn thao tác và danh sách Secrets/Variables/Environments.
+Bằng chứng thực tế và các lần chạy lỗi/rerun nằm trong [TEST_REPORT](TEST_REPORT.md).
+Các mục dưới đây chưa hoàn thành vì cần hệ thống/quyền/quyết định thật.
 
-## Kiểm tra
+## Operator/Hiếu cần thực hiện trước deploy
 
-- Terraform fmt/check, validate ba roots core/add-ons/dev: PASS, scratch/backend disabled.
-- Không copy/read state hoặc dùng shared backend; providers có signatures/lockfiles.
-- Workflow lint, 11 objects/cross-references và branch-aware contracts: PASS.
-- Full regression 55 tests: PASS. Sau chỉnh Environment vars về step scope, 6 contract
-  tests và lint/validator pass; không lặp Docker hoặc integration tests ngoài scope.
-- Feature render fixture: 9 Kubernetes objects + 2 Rollouts CRD v1.7.2 pass schema.
-- AWS plan/apply, Actions execution, ECR/EKS/traffic/rollback thật: NOT RUN.
+- [ ] Review source fixes local và commit/push/PR theo policy nhóm; không tự đưa feature
+  vào main trong phiên này. Hiếu kiểm bảng Settings cuối ở RUNBOOK mục 5, vẫn đúng hai
+  Environments/role ARNs và ba repository switches. Không có Monitoring secret/variable mới.
+- [ ] Chốt account, state có thẩm quyền, admin/provisioner, existing OIDC provider, quota
+  và budget. Không apply state trống lên tài nguyên đã có ownership khác.
+- [ ] Duyệt networking/API CIDRs cho runner và xác minh DNS/TCP443/TLS thật; không đổi
+  CIDR từ source review. Chốt phí EKS 1.34 extended support hoặc review baseline upgrade riêng.
+- [ ] Nếu từng dùng default Grafana cũ đã public, rotation qua phiên quản trị; source mới
+  không xóa exposure lịch sử. Không gửi giá trị secrets vào repo/chat.
+- [ ] Review/apply Core nếu cần và Add-ons với RBAC mới; provisioner bootstrap SM/AT/
+  dashboard, kiểm CRDs/Service proxy/Grafana import. CI không tạo các prerequisites này.
+- [ ] Kiểm hiệu lực OIDC tách role, main Environment restrictions và PR/feature denied.
+  Chọn writer hợp lệ hoặc publish → reviewed manifest PR → deploy-existing.
+- [ ] Bootstrap hai V1 images/manifests rồi deploy-existing; thu targets UP, metric labels,
+  request series và smoke qua LB thật. Không bật CD trước Monitoring prerequisites.
 
-## Tiếp theo
+## Minh và nhóm cần xác nhận bằng demo EKS
 
-1. Chọn account test/provisioner IAM ARN, quyền tạo IAM/EKS/VPC, CIDRs runner/budget.
-2. Dùng prepare_lab.py tạo input; review core plan rồi phê duyệt apply.
-3. Provisioner plan/apply add-ons; xác minh controllers/LB/namespace/RBAC.
-4. Admin tạo ba feature Environments/reviewers/exact branch, variables từ outputs,
-   Secrets tạm của CI role. Helper refresh_feature_secrets có preview, --apply cần duyệt.
-5. Duyệt commit/push code trên branch hiện tại, không Markdown theo yêu cầu trước;
-   initial checks không gọi AWS. Không tạo branch khác/merge main.
-6. Bật feature publish/manifest flags, request bootstrap hai components, duyệt hai
-   Environments; kiểm tra lab ECR/Git feature images, main không đổi.
-7. Bật feature CD, request deploy-existing một component, duyệt feature-eks-app;
-   pipeline reconcile cả app, xác minh V1 qua LB/API/Mongo.
-8. Request V2 release, manual Canary/Blue-Green/promote/abort/rollback sau duyệt;
-   thu E01–E15, đợi Minh cho monitoring analysis thật.
-9. Review cleanup lab riêng, không destroy dev/shared state.
+- [ ] Baseline V1 thực để xác nhận ngưỡng 95%; chưa có căn cứ sửa threshold/query hiện tại.
+- [ ] V2: tải tốt liên tục, đo weights 10/30/60/100 theo revision, xem measurement và
+  AnalysisRun trước mỗi manual promotion. Kiểm frontend active/preview/promote riêng.
+- [ ] Kịch bản lỗi được duyệt: 100% 5xx canary, AnalysisRun Failed, controller abort về
+  stable; reconcile Git image bằng PR. Abort không revert Git, CI không auto-undo.
+- [ ] Kiểm mất scrape/no-data/no-traffic trên lab. Fallback template vẫn fail-open; nếu
+  nhóm muốn controller fail-closed thì Minh/owner phải chốt policy bằng baseline rồi sửa
+  template/tests trong thay đổi riêng. CI evidence không thay đổi chính sách controller.
+- [ ] Xác nhận dữ liệu stable cũ trong window Service-scoped, duplicate scrape được khử
+  trùng trong dashboard/traffic_split, và current-revision label có trên series thật.
+- [ ] Thu bằng chứng E08/E09/E10, rollback frontend/backend và cleanup được duyệt.
+- [ ] Thanh/owner xử lý frontend Jest test sau lọc Nature: expected 5 cards, actual 3
+  với fixture/API local hiện có. Lần chạy đầy đủ được 6/7 pass; production build pass.
+  Source app/test không đổi trong tích hợp, không sửa ngoài scope để làm xanh.
 
-Manual tasks: AWS/gh login và cấp quyền; xác nhận account/ARN/CIDRs/budget; Grafana
-secret; GitHub protection settings; phê duyệt apply/push/publish/deploy/manual rollout;
-chụp evidence thật. Agent đã viết cấu hình/scripts, không yêu cầu tự viết YAML/JSON.
-Mục tiêu ứng dụng đã chạy EKS chưa được tuyên bố đạt vì cloud còn chờ phê duyệt.
+## Kết luận
+
+Tích hợp source local được hoàn thiện và kiểm thử theo TEST_REPORT. Không có thay đổi
+AWS/Settings hoặc kết luận E2E thành công. Các blocker trước deploy là operational
+prerequisites và cloud acceptance nêu trên; frontend Jest còn lỗi dữ liệu/expectation
+đã ghi nhận nên không tuyên bố toàn bộ regression xanh. Query fail-open là giới hạn ghi rõ,
+không dùng CI xanh để tuyên bố controller giám sát an toàn khi mất dữ liệu.

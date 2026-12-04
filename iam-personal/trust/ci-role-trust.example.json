@@ -2,12 +2,17 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "OnlyApprovedCredentialIssuer",
       "Effect": "Allow",
       "Principal": {
-        "AWS": "arn:aws:iam::ACCOUNT_ID:role/CI_CREDENTIAL_ISSUER_ROLE"
+        "Federated": "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"
       },
-      "Action": "sts:AssumeRole"
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": "repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish"
+        }
+      }
     }
   ]
 }

@@ -107,7 +107,7 @@ def main(argv=None):
             else:
                 render(snap)
             if not snap["revisions"]:
-                print("No backend request series yet: check PodMonitor target in Prometheus and that traffic is flowing.", file=sys.stderr)
+                print("No backend request series yet: check ServiceMonitor target in Prometheus and that traffic is flowing.", file=sys.stderr)
             if args.watch is None:
                 return 0 if snap["revisions"] else 1
             time.sleep(args.watch)

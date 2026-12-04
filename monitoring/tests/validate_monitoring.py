@@ -20,6 +20,8 @@ import urllib.request
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "k8s-manifests/tests"))
+from yaml_utils import documents  # noqa: E402
 MON = Path("monitoring")
 SERVICEMONITOR = MON / "prometheus/servicemonitor.yaml"
 TEMPLATE = MON / "analysis-templates/success-rate-analysis.yaml"
@@ -49,7 +51,7 @@ def require(condition, message):
 
 
 def load_docs(root, relative):
-    return [d for d in yaml.safe_load_all((root / relative).read_text(encoding="utf8")) if d is not None]
+    return [d for d in documents((root / relative).read_text(encoding="utf8")) if d is not None]
 
 
 def load_yaml(root, relative):
@@ -179,13 +181,13 @@ def validate(root=ROOT):
     for needed in ("constant-arrival-rate", "MAX_RATE = 50;", "/api/posts", "__ENV.BASE_URL", "timeout: '5s'"):
         require(needed in k6, f"{K6}: expected {needed}")
 
-    integration = "not referenced by Rollout yet"
-    if "analysis" in canary:
-        require(canary["analysis"]["templates"] == [{"templateName": "success-rate"}], "Rollout must reference success-rate")
-        passed = {a["name"]: a for a in canary["analysis"].get("args", [])}
-        require(passed.get("service-name", {}).get("value") == canary["canaryService"],
-                "Rollout must pass service-name: backend-canary")
-        integration = "referenced by Rollout as background analysis"
+    require("analysis" in canary, "Rollout must reference success-rate background analysis")
+    require(canary["analysis"]["templates"] == [{"templateName": "success-rate"}], "Rollout must reference success-rate")
+    passed = {a["name"]: a for a in canary["analysis"].get("args", [])}
+    require(passed.get("service-name", {}).get("value") == canary["canaryService"],
+            "Rollout must pass service-name: backend-canary")
+    require(canary["analysis"].get("startingStep") == 1, "Background analysis must start at step 1")
+    integration = "referenced by Rollout as background analysis"
     return f"ServiceMonitor, AnalysisTemplate success-rate ({integration}), dashboard ({len(ids)} panels), k6 script"
 
 

@@ -1,119 +1,122 @@
-# RUNBOOK — triển khai từ feature branch vào AWS mới
+# RUNBOOK — dev chung, AWS Personal và GitHub OIDC
 
-Cập nhật 29/11/2026 (Asia/Saigon). Nhánh duy nhất: `feat/eks-argo-rollouts-cicd`.
-Không cần merge main, đổi default branch hoặc tạo nhánh dự án khác. Các lệnh AWS/
-GitHub write, push, plan/apply và rollout actions dưới đây CHỈ chạy sau phê duyệt.
-Agent chưa thực hiện chúng trong lượt chuẩn bị này. Docker local không bắt buộc.
+Cập nhật 04/12/2026 (Asia/Saigon). Đây là hướng dẫn cho người vận hành;
+phiên chỉnh sửa chỉ chạy kiểm tra local, không apply/destroy/push hay thay GitHub Settings.
 
-## 1. Môi trường và state riêng
+## 1. Kiến trúc và quyền sở hữu
 
-| Hạng mục | Feature lab |
+| Thành phần | Cấu hình duy nhất |
 |---|---|
-| Core root | terraform/environments/feature/core |
-| Add-ons root | terraform/environments/feature/addons |
-| State | core/feature-core.tfstate; addons/feature-addons.tfstate |
-| EKS | nt548-rollouts-lab-cluster |
-| ECR | nt548-rollouts-lab/backend, nt548-rollouts-lab/frontend |
-| Tags | DeploymentBranch=feat/eks-argo-rollouts-cicd; IsolationScope=nt548-rollouts-lab |
-| Namespace | app trong cluster lab mới |
+| Core | `terraform/environments/dev/core` |
+| Add-ons | `terraform/environments/dev/addons` |
+| Backend local Core | `core/dev-core.tfstate` |
+| Backend local Add-ons | `addons/dev-addons.tfstate` |
+| Add-ons đọc Core | `../core/dev-core.tfstate`, workspace `default` |
+| Region, cluster | `us-east-1`, `nt548-dev-cluster`, Kubernetes 1.34 |
+| VPC | `10.0.0.0/16`; public `10.0.1.0/24`, `10.0.2.0/24`; private `10.0.10.0/24`, `10.0.20.0/24` |
+| ECR | `nt548/backend`, `nt548/frontend`; immutable SHA tags |
+| GitHub repository | `VDHieu0612/NT548-EKS-ArgoRollouts` |
+| Environments | `dev-publish`, `dev-deploy`; deployment branch chính xác `main` |
+| Kubernetes | namespace `app`; group `nt548-deployer` |
 
-Ưu tiên account test riêng. Nếu cùng account nhóm, names/VPC/ECR/state vẫn riêng;
-review plan không tham chiếu shared resources. Nếu tên lab đã có owner khác, dừng
-review, không import/chiếm tài nguyên đó. Không dùng state dev, init -migrate-state,
-đổi workspace dev hoặc apply/destroy root dev trong flow này.
+Core quản lý VPC/NAT, ECR, EKS/nodes, IAM/OIDC và EKS Access Entries. Add-ons quản lý
+Helm controllers/monitoring, namespace và RBAC. Application jobs chỉ quản lý ứng dụng.
+Không có Argo CD: Actions chủ động apply, Argo Rollouts quản lý các revision sau đó.
+Provisioner sở hữu ServiceMonitor `app/backend`, AnalysisTemplate `app/success-rate`
+và dashboard ConfigMap `monitoring/nt548-backend-rollout-dashboard`. Minh quản lý
+source query/ngưỡng/dashboard; application Deployer chỉ đọc Monitoring và apply app.
 
-## 2. Account trống: quyền và công cụ
+Hai role `nt548-dev-publisher`/`nt548-dev-deployer` chỉ trust web identity của đúng
+repository và Environment tương ứng, audience `sts.amazonaws.com`, session một giờ.
+Mỗi role dùng chính policy hẹp của mình làm permissions boundary. Publisher không có
+EKS Access Entry; Deployer chỉ group `nt548-deployer`, không cluster-admin/đọc Secrets.
+Provisioner có Access Entry quản trị Kubernetes, dùng để apply cả hai roots.
+IAM admin/bootstrap và CI phải là các principal khác nhau.
 
-Cần AWS CLI v2, Terraform >=1.9,<2, Python >=3.10, Git; gh dùng cho helper Secrets
-hoặc dùng Settings UI thay thế. Provisioner cần quyền tạo VPC/NAT/ELB/EKS/node groups,
-IAM role/policy và EKS access entries. Đăng nhập AWS CLI theo quy trình được cấp phép,
-không gửi credential vào chat. Kiểm tra thông tin không nhạy cảm:
+## 2. Kiểm tra state và tài nguyên trước lần đầu
+
+Việc giữ tên ECR không giữ lại repository hoặc images một cách tự động. Đổi source root
+không chuyển ownership/state. Các backend mới chưa chứa mapping của root dev gộp hoặc
+root feature cũ. Không chạy apply vào backend trống khi tài nguyên cùng tên đã tồn tại.
+
+Local đã kiểm tra sự tồn tại ở các đường dẫn chuẩn cũ/mới: không thấy state/backup tại
+root dev cũ, state core/add-ons feature, hoặc hai state dev mới. Không đọc nội dung state,
+không kiểm tra state ngoài repo, không gọi AWS để xác minh tài nguyên. Đây không phải
+kết luận account trống. Hiếu đã xác nhận không cần duy trì dev cũ; vẫn cần operator
+kiểm tra nguồn state có thẩm quyền và AWS trước khi lập plan thật.
+
+Nếu còn state/tài nguyên: dừng apply, kiểm kê bằng phiên có quyền và quyết định riêng
+một trong các phương án: tiếp tục dùng ownership cũ; lập kế hoạch migration/import có
+backup; hoặc cleanup được duyệt rồi tạo lại. Không thực hiện state mv/rm/import, migration,
+xóa tài nguyên hoặc images trong phiên này. Không copy state giữa account. ECR index
+vẫn giữ thứ tự frontend rồi backend như dev cũ; điều này không thay thế state migration.
+
+Backend hiện là local, không có S3 key/bucket/DynamoDB. Core/Add-ons phải nằm cạnh nhau,
+workspace `default`; không dùng TF_WORKSPACE để tạo môi trường khác. Cả nhóm chỉ dùng
+một bộ state có người quản lý và backup bảo mật; không apply từ nhiều checkout/snapshot
+trống vào cùng account. Thiết kế remote backend dùng chung là công việc riêng nếu nhóm cần.
+
+## 3. Chuẩn bị công cụ, account và input
+
+Cần AWS CLI v2, Terraform >=1.9,<2, Python >=3.10, Git; Node 22 cho kiểm tra app.
+Local dùng Terraform 1.17.1. Đăng nhập AWS theo SSO/profile của nhóm, không gửi credentials
+vào chat hoặc repository. Core apply/destroy có IAM/OIDC/access-entry mutations nên cần
+phiên quản trị đáng tin cậy, xem `iam-personal/HUONG_DAN.txt`.
+
+Các lệnh sau do operator chạy sau review, từ repo root trên PowerShell:
 
 ```powershell
 aws sts get-caller-identity --query '{Account:Account,Arn:Arn}' --output json
-git branch --show-current
+$accountId = Read-Host 'AWS Personal account ID (12 digits)'
+$provisionerArn = Read-Host 'Provisioner IAM role/user ARN (not STS session ARN)'
+$apiCidr = Read-Host 'Approved public EKS API CIDR including the runner network'
+python -B k8s-manifests/scripts/prepare_dev.py --account-id $accountId --provisioner-arn $provisionerArn --api-cidr $apiCidr
 ```
 
-Cần account 12 chữ số và IAM role/user ARN provisioner thật, không dùng STS assumed-role
-session ARN. Lấy IAM ARN từ admin/IAM console, không suy đoán role path từ session ARN.
-Provisioner apply cả core/add-ons; CI dùng principal khác, không cluster-admin.
+Helper tạo ignored `dev.auto.tfvars.json` trong cả Core/Add-ons, chỉ chứa input không
+phải secret; không gọi AWS/Terraform. Lặp `--api-cidr` nếu cần. `--replace` chỉ dùng sau
+review file cũ. Mật khẩu Grafana không có default và không nằm trong helper này.
 
-Chọn CIDRs được duyệt tới public EKS API, bao gồm mạng runner. IP máy cá nhân đơn lẻ
-không đủ cho GitHub-hosted runner động. 0.0.0.0/0 chỉ là lựa chọn lab nếu người quản
-lý chấp thuận rõ trong plan; API vẫn cần IAM/EKS auth. Không tự mở SG/CIDR để vượt lỗi.
-Private-only endpoint cần runner/network khác được duyệt, không phải hosted runner mặc định.
+Admin kiểm tra GitHub OIDC provider account-wide trước. Nếu đã có provider với URL
+`https://token.actions.githubusercontent.com`, audience phải chứa `sts.amazonaws.com`:
+truyền thêm `--existing-github-oidc-provider-arn arn:aws:iam::ACCOUNT:oidc-provider/token.actions.githubusercontent.com`.
+Terraform chỉ tham chiếu provider đó, không quản lý/xóa nó. Nếu chưa có, Core tạo provider;
+không tạo bản trùng, không tự import provider cũ.
 
-Operator local cần kubectl khớp EKS 1.34 và Argo Rollouts plugin 1.7.2. Nếu chưa có,
-helper tải binaries vào thư mục tạm, kiểm tra checksum, chỉ sửa PATH của process:
+Chọn CIDR runner được duyệt: IP máy cá nhân không bao phủ GitHub-hosted runner động.
+Không mặc định mở `0.0.0.0/0`; nếu demo chọn /0 thì chủ account phải duyệt rõ trước plan.
+Có thể cần runner/network có IP cố định. Source hiện dùng `ubuntu-24.04` trên GitHub;
+đổi runner/network phải review trước. Không tự mở endpoint/SG để vượt lỗi kết nối.
+
+## 4. Triển khai Core rồi Add-ons
 
 ```powershell
-$labTools = Join-Path $env:TEMP 'nt548-feature-tools'
-python -B k8s-manifests/scripts/install_tools.py --directory $labTools --kubectl --rollouts
-$env:PATH = "$labTools;$env:PATH"
+terraform -chdir=terraform/environments/dev/core init -input=false -lockfile=readonly
+terraform -chdir=terraform/environments/dev/core workspace show
+terraform -chdir=terraform/environments/dev/core plan -out=dev-core.tfplan
+# Review account, state ownership, CIDRs, IAM/OIDC, capacity/quota và chi phí trước apply.
+terraform -chdir=terraform/environments/dev/core apply dev-core.tfplan
+terraform -chdir=terraform/environments/dev/core output -json deployment_config
+terraform -chdir=terraform/environments/dev/core output -raw publisher_role_arn
+terraform -chdir=terraform/environments/dev/core output -raw deployer_role_arn
 ```
 
-Không cài toàn hệ thống. Workflow deploy tự chuẩn bị kubectl 1.34.3, không cần local Docker.
+Core dùng AL2023 AMD64, hai nodes, private subnets/single NAT, auth API_AND_CONFIG_MAP,
+bootstrap creator admin tắt. Provisioner ARN phải là IAM principal cùng account, khác CI.
+Nếu đổi source/input sau plan, lập plan mới. Không dùng `-target` để bỏ dependency.
 
-## 3. Sinh input, không tự viết Terraform/JSON
-
-Từ root repository:
-
-```powershell
-$accountId = Read-Host 'AWS test account ID'
-$provisionerArn = Read-Host 'Provisioner IAM role/user ARN (not STS ARN)'
-$apiCidr = Read-Host 'Approved EKS API IPv4 CIDR including runner access'
-python -B k8s-manifests/scripts/prepare_lab.py --account-id $accountId --provisioner-arn $provisionerArn --api-cidr $apiCidr
-```
-
-Helper chỉ tạo ignored feature/core/lab.auto.tfvars.json, không gọi cloud/commit/push.
-Lặp --api-cidr khi có nhiều CIDRs. File đã có cần review trước khi dùng --replace.
-Mặc định core tạo role nt548-rollouts-lab-actions trust provisioner và policies lab.
-Nếu bắt buộc dùng CI principal có sẵn, thêm --ci-principal-arn; chỉ dùng
---attach-existing-ci-policies sau khi được phép gắn policies vào principal đó.
-Hai principals phải khác nhau, cùng account. Lab cấm CreateRole/access entries là
-blocker quyền thật; không bỏ security gate hoặc dùng provisioner/admin trong CI.
-
-## 4. Review/apply core AWS
-
-Sau phê duyệt thao tác AWS:
+Add-ons chỉ plan được sau Core tồn tại vì Kubernetes provider cần API. Dùng session có
+Access Entry provisioner, đúng account, đường dẫn Core state và workspace `default`:
 
 ```powershell
-terraform -chdir=terraform/environments/feature/core init -input=false
-terraform -chdir=terraform/environments/feature/core plan -out=feature-core.tfplan
-# Review account/resources/CIDRs/IAM/budget; apply chỉ sau khi được duyệt.
-terraform -chdir=terraform/environments/feature/core apply feature-core.tfplan
-terraform -chdir=terraform/environments/feature/core output -json deployment_config
-terraform -chdir=terraform/environments/feature/core output -raw ci_principal_arn
-```
-
-Core tạo VPC riêng/NAT, immutable ECR repos, EKS 1.34/AL2023 AMD64/hai nodes và auth.
-API_AND_CONFIG_MAP, creator bootstrap admin tắt; provisioner có explicit admin access
-entry/policy, CI chỉ group nt548-deployer. Chờ auth propagation nếu cần. ECR chỉ expire
-untagged sau 7 ngày, giữ SHA tags cho rollback; cần theo dõi dung lượng.
-Bảo vệ state/plan local, không commit hoặc copy sang shared backend.
-
-## 5. Review/apply add-ons sau core
-
-Kubernetes provider cần API lúc plan, vì vậy core phải tồn tại trước. Không dùng
--target để cố plan cluster và Kubernetes resources cùng lúc. Dùng session provisioner:
-
-```powershell
-$grafanaPassword = Read-Host 'Grafana admin password (at least 12 characters)' -AsSecureString
+$grafanaPassword = Read-Host 'Grafana password (at least 12 characters)' -AsSecureString
 $env:TF_VAR_grafana_admin_password = [System.Net.NetworkCredential]::new('', $grafanaPassword).Password
-terraform -chdir=terraform/environments/feature/addons init -input=false
-terraform -chdir=terraform/environments/feature/addons plan -out=feature-addons.tfplan
-# Review và duyệt trước apply.
-terraform -chdir=terraform/environments/feature/addons apply feature-addons.tfplan
+terraform -chdir=terraform/environments/dev/addons init -input=false -lockfile=readonly
+terraform -chdir=terraform/environments/dev/addons plan -out=dev-addons.tfplan
+# Review rồi mới apply.
+terraform -chdir=terraform/environments/dev/addons apply dev-addons.tfplan
 Remove-Item Env:TF_VAR_grafana_admin_password
-```
-
-Root này đọc chính state feature-core; quản lý một ingress-nginx 4.15.1/LoadBalancer,
-Argo Rollouts 2.37.7, kube-prometheus-stack 61.3.2, namespace app và RBAC. Không kubectl
-apply namespace/RBAC lại hoặc cài controller thứ hai. Không Argo CD/AnalysisTemplate giả.
-Password sensitive vẫn có thể nằm trong state/plan; không commit, chụp hoặc gửi file đó.
-
-```powershell
-aws eks update-kubeconfig --name nt548-rollouts-lab-cluster --region us-east-1 --alias nt548-feature
+aws eks update-kubeconfig --name nt548-dev-cluster --region us-east-1 --alias nt548-dev
 kubectl config current-context
 kubectl get nodes
 kubectl get deploy -n argo-rollouts
@@ -123,165 +126,380 @@ kubectl get namespace app
 kubectl get ingressclass nginx
 ```
 
-LB cần hostname/IP. Pending: kiểm tra IAM/events/quota/subnet. Pin mới xử lý compatibility
-1.34, không khôi phục bảo trì ingress-nginx đã retirement. Không coi controller cũ
-1.11.3 là baseline đã được hỗ trợ.
+Add-ons dùng Argo Rollouts chart 2.37.7, ingress-nginx 4.15.1/LoadBalancer và
+kube-prometheus-stack 61.3.2. Namespace/RBAC do Terraform quản lý; không apply lại
+chúng từ application pipeline. State/plan có thể chứa Grafana password dù marked sensitive.
+Không commit/chụp/chia sẻ state, plan, kubeconfig hay secret values.
 
-## 6. GitHub settings chính xác
+### 4.1. Bootstrap Monitoring trước app
 
-Ba feature Environments cần required reviewers, exact branch feat/eks-argo-rollouts-cicd
-và self-review policy phù hợp. Xác nhận protection thực sự bật và được gói GitHub hỗ trợ.
+Sau Add-ons, provisioner kiểm CRDs `servicemonitors.monitoring.coreos.com` và
+`analysistemplates.argoproj.io`, namespace app/monitoring, Prometheus và RBAC mới. RBAC
+do Terraform quản lý, chờ Helm Prometheus tạo namespace monitoring. Không đưa SM/AT
+vào first Terraform plan: depends_on Helm không tự giải quyết discovery CRD khi plan.
 
-| Environment | Secrets | Environment Variables |
-|---|---|---|
-| feature-aws-publish | AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN | AWS_ACCOUNT_ID, ECR_PREFIX; ECR URIs/VITE_API_PATH tùy chọn |
-| feature-manifest-write | Không AWS Secrets; GITHUB_TOKEN contents:write | AWS_ACCOUNT_ID, ECR_PREFIX; ECR URIs tùy chọn |
-| feature-eks-app | AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN | AWS_ACCOUNT_ID, EKS_CLUSTER_NAME, ECR_PREFIX; ECR URIs tùy chọn |
-
-Secrets phải là temporary session CI role, không provisioner/admin. Account/cluster/
-ECR values lấy từ deployment_config, là nonsecret:
-
-| Variable | Feature value |
-|---|---|
-| AWS_ACCOUNT_ID | Account thật 12 chữ số |
-| EKS_CLUSTER_NAME | nt548-rollouts-lab-cluster |
-| ECR_PREFIX | nt548-rollouts-lab |
-| ECR_BACKEND_URI | Tùy chọn: ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/nt548-rollouts-lab/backend |
-| ECR_FRONTEND_URI | Tùy chọn: tương tự /frontend |
-| VITE_API_PATH | Mặc định rỗng, same-origin; không đặt /api |
-
-AWS_REGION, IMAGE_PLATFORM và DEPLOY_BRANCH do workflow đặt; không cần tạo variables
-trùng. Environment vars chỉ được lấy ở step env của lệnh cloud sau khi Environment được gán,
-không đưa account/config vào global hoặc job env có thể evaluate quá sớm.
-
-Repository Variables:
-
-| Gate | Ban đầu | Bật khi |
-|---|---|---|
-| FEATURE_AWS_PUBLISH_ENABLED | false | Cho phép publish lab |
-| FEATURE_MANIFEST_PUSH_ENABLED | false | Token/branch policy cho bot ghi đúng feature branch |
-| FEATURE_CD_ENABLED | false | Sau bootstrap và infra readiness |
-
-Giữ gates AWS_PUBLISH_ENABLED/MANIFEST_PUSH_ENABLED/CD_ENABLED của main nguyên trạng.
-Main dùng aws-publish/manifest-write/eks-app và credentials/config riêng. Feature không
-truy cập các Environments đó. GITHUB_TOKEN chỉ manifest job có write, branch policy
-phải cho phép writer hợp lệ; không force push/tắt protection/cấp PAT rộng để vượt lỗi.
-Nếu policy bắt buộc PR nhưng không cho bot ghi và không được tạo nhánh khác, cần người
-phụ trách chọn đường review trước khi bật gate; code không tự bypass.
-
-Có thể dùng helper để không copy Secrets ra terminal/chat. gh đã login và role ARN có thật:
+Các lệnh dưới đây là hướng dẫn cho operator có quyền, chưa chạy lên AWS trong phiên này:
 
 ```powershell
-$ciRoleArn = terraform -chdir=terraform/environments/feature/core output -raw ci_principal_arn
-python -B k8s-manifests/scripts/refresh_feature_secrets.py --role-arn $ciRoleArn --repo OWNER/REPO
-# Chỉ sau phê duyệt STS + GitHub Secret updates:
-python -B k8s-manifests/scripts/refresh_feature_secrets.py --role-arn $ciRoleArn --repo OWNER/REPO --apply
+$monitorConfig = Join-Path $env:TEMP 'nt548-dev-monitoring.json'
+terraform -chdir=terraform/environments/dev/core output -json deployment_config |
+  Set-Content -Encoding utf8 $monitorConfig
+# Mặc định chỉ render YAML local, không AWS/kubectl.
+python -B k8s-manifests/scripts/bootstrap_monitoring.py
+# Sau review, dùng session provisioner đúng account/cluster:
+python -B k8s-manifests/scripts/bootstrap_monitoring.py --config $monitorConfig --server-dry-run
+python -B k8s-manifests/scripts/bootstrap_monitoring.py --config $monitorConfig --apply
 ```
 
-Preview mặc định không gọi AWS/GitHub. --apply AssumeRole 1 giờ và gh secret set qua
-stdin cho hai AWS Environments, không ghi credentials ra file/log/argument. Existing CI
-principal dùng quy trình credentials tổ chức cấp. Refresh khi hết hạn/approval kéo dài.
+Helper kiểm account/cluster/tags/version/network qua cloud.cluster, dùng kubeconfig tạm;
+server dry-run cả ba objects trước bất kỳ apply nào. Thứ tự SM → AT → dashboard ConfigMap,
+đều sau CRDs và trước deployment app. Không tạo namespace/CRDs/IAM. Dashboard JSON là
+source duy nhất, được bọc ConfigMap `grafana_dashboard=1`, không apply JSON trực tiếp.
+Provisioner kiểm Grafana sidecar đã import đủ 12 panels; CI không cần credential Grafana.
 
-## 7. Trigger không cần workflow trên default branch
+Deployer chỉ thêm GET `app/backend` ServiceMonitor, `app/success-rate` AnalysisTemplate,
+và GET `services/proxy` với resourceName
+`http:prometheus-kube-prometheus-prometheus:9090` ở monitoring. Không cấp quyền tạo/sửa
+SM/AT/dashboard, Secrets hoặc cluster-admin. Quyền proxy cho phép GET HTTP API trên
+Service đó, gồm metrics của cluster; owner cần review quyền đọc dữ liệu này. Nó không
+public Prometheus, không thêm IAM role/Environment/Variable/secret. API server phải tới
+được Prometheus Pod port 9090; kiểm connectivity/NetworkPolicy thực tế, không tự mở SG.
 
-workflow_dispatch cần file trên default branch; gh workflow run --ref feature không
-vượt hạn chế này, repository_dispatch cũng không phải cách né. Không đổi default branch
-hoặc merge main để lấy nút Run workflow.
+Preflight trước app so sánh SM/AT live với source, chặn drift/dry-run/count-limited
+analysis và kiểm Prometheus query API. Chưa yêu cầu app scrape ở bước này để V1 bootstrap
+không deadlock. Targets UP và request/analysis evidence kiểm sau app Ready/public smoke.
 
-Workflows đã có push trigger cho chính feature. config/ci-request.json có entry mỗi
-branch/component. Feature mặc định checks; helper đổi mode + nonce:
+## 5. Danh sách GitHub Settings gửi Hiếu
+
+Chỉ tạo hai Environments. Các giá trị chung đặt ở Repository Variables vì job writer
+không có Environment; không nhân bản các biến chung ở Environment để tránh override lệch.
+Lấy giá trị sau Core apply bằng output ở mục 4.
+
+| Tên chính xác | Vị trí | Giá trị/nguồn | Mục đích | Sau destroy/recreate |
+|---|---|---|---|---|
+| `AWS_ACCOUNT_ID` | Repository variable | `deployment_config.AWS_ACCOUNT_ID` / output `account_id` | Kiểm tra account, dựng URI, giới hạn assume role | Lấy lại output; đổi nếu account đổi |
+| `EKS_CLUSTER_NAME` | Repository variable | `deployment_config.EKS_CLUSTER_NAME` / output `cluster_name` | Đích deploy, mặc định `nt548-dev-cluster` | Đối chiếu lại output |
+| `ECR_BACKEND_URI` | Repository variable | `deployment_config.ECR_BACKEND_URI` | Kiểm tra image/repository backend | Đối chiếu lại, kể cả khi chuỗi không đổi |
+| `ECR_FRONTEND_URI` | Repository variable | `deployment_config.ECR_FRONTEND_URI` | Kiểm tra image/repository frontend | Đối chiếu lại |
+| `AWS_PUBLISH_ENABLED` | Repository variable | Ban đầu `false`; `true` sau khi cho phép publish | Bật publish trên main | Đặt false trước destroy, bật lại có kiểm soát |
+| `MANIFEST_PUSH_ENABLED` | Repository variable | Ban đầu `false`; `true` chỉ nếu rules cho writer push hợp lệ | Bật bot commit manifest; độc lập publish | Rà soát rules/token trước bật lại |
+| `CD_ENABLED` | Repository variable | Ban đầu `false`; `true` sau khi V1 images/manifests và infra sẵn sàng | Bật deploy | Đặt false trước destroy; chỉ bật sau bootstrap |
+| `VITE_API_PATH` | Repository variable, tùy chọn | Bỏ trống để same-origin; nếu khác dùng API origin http(s), không `/api` | Frontend build arg | Không đổi nếu same-origin; origin riêng phải kiểm tra lại |
+| `AWS_ROLE_ARN` | `dev-publish` Environment variable | output `publisher_role_arn` | OIDC Publisher; `arn:aws:iam::ACCOUNT:role/nt548-dev-publisher` | Lấy/đối chiếu output sau recreate |
+| `AWS_ROLE_ARN` | `dev-deploy` Environment variable | output `deployer_role_arn` | OIDC Deployer; `arn:aws:iam::ACCOUNT:role/nt548-dev-deployer` | Lấy/đối chiếu output sau recreate |
+
+`AWS_REGION=us-east-1`, `IMAGE_PLATFORM=linux/amd64`, `DEPLOY_BRANCH=main` được workflow
+đặt, không cần GitHub Variables. Không còn `FEATURE_*`; `ECR_PREFIX` không cần cấu hình
+GitHub. URI rỗng có thể được suy ra đúng account/nt548, nhưng nên cấu hình từ output
+để chủ repo kiểm tra cấu hình rõ ràng.
+
+Secrets cần thêm cho Actions: **không có**. `GITHUB_TOKEN` được GitHub cấp tự động.
+Tích hợp Monitoring không thêm Environment, Variable hoặc secret GitHub.
+Không dùng `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, PAT hay CI
+credential issuer. Grafana password chỉ là input bảo mật của operator, không phải
+Actions secret. Chủ repo dọn secrets/Environments cũ sau khi xác nhận không workflow khác
+còn dùng; phiên này không sửa Settings.
+
+Cấu hình bảo vệ bắt buộc trước bật gates:
+
+1. Trong từng Environment, Deployment branches and tags chọn Selected branches/tags,
+   chỉ thêm rule **Branch `main`**; không thêm tag rule hoặc wildcard. Required reviewers,
+   prevent self-review và hạn chế bypass theo chính sách nhóm; xác minh chúng được bật
+   thực sự trên public repo. OIDC `sub` dùng Environment không chứa branch, nên restriction
+   này là phần bắt buộc của ranh giới quyền. Không chỉ dựa vào biểu thức `if` trong YAML.
+2. Settings → Actions → General → Workflow permissions: giữ mặc định read repository
+   contents. Workflow khai báo quyền theo job: request/test/build/infra chỉ contents:read;
+   publish/deploy thêm id-token:write; writer chỉ contents:write. Không cần bật quyền
+   tạo/approve PR cho Actions vì writer không mở PR. Giữ fork PR token read-only và yêu
+   cầu review các workflow PR từ contributor bên ngoài; không cấp secrets/token ghi cho fork.
+3. Bảo vệ main/ruleset với review thay đổi workflows, Terraform/IAM và scripts. Kiểm tra
+   yêu cầu PR, required status checks, signed commits, push restrictions, rulesets cấp org
+   và quyền thực tế của `github-actions[bot]`. `contents:write` không vượt Branch Protection.
+   Không tắt protection hoặc cấp PAT rộng để bot push. Nếu chọn required checks, các app
+   workflows có path filters có thể không chạy ở PR chỉ sửa docs/infra; chọn checks phù hợp
+   hoặc workflow tổng hợp luôn chạy theo chính sách repo, không yêu cầu một check bị skip.
+4. Nếu main không cho bot push, giữ `MANIFEST_PUSH_ENABLED=false`, dùng quy trình PR ở
+   mục 7. Nếu nhóm đã có policy cho automation push hợp lệ thì có thể bật writer; phiên
+   này không tạo bypass mới. Writer bị từ chối sẽ fail rõ, không force push/nới rules.
+
+Tài liệu nền tảng: [GitHub OIDC AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws),
+[GITHUB_TOKEN](https://docs.github.com/en/actions/concepts/security/github_token),
+[Concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+## 6. Bootstrap, release và deploy-existing
+
+Sau review/merge code vào main, push trên mọi branch và PR tiếp tục chạy CI theo path
+filters; feature branch/PR luôn chọn checks và không có AWS jobs/Environment/OIDC.
+`workflow_dispatch` dùng file trên default branch; chọn **main** và operation cần chạy.
+Có thể chuẩn bị push request từ checkout main (helper chỉ sửa local):
 
 ```powershell
-python -B k8s-manifests/scripts/request_run.py --branch feat/eks-argo-rollouts-cicd --operation bootstrap --component both
+python -B k8s-manifests/scripts/request_run.py --branch main --operation bootstrap --component both
 ```
 
-Helper chỉ sửa file local, không tạo branch/commit/push. Single-component request đặt
-component kia về checks. Sau review và phê duyệt push riêng, agent có thể commit/push
-trên branch hiện tại; không yêu cầu bạn viết JSON/YAML. Giữ yêu cầu không push Markdown
-nếu chưa duyệt. Initial code push mode checks không gọi AWS.
+Operator tự review/commit/push theo chính sách repo; không chạy helper trên feature để
+truy cập AWS. Single-component request đặt component còn lại về checks. `ci-request.json`
+mặc định main release; các gates vẫn false cho đến khi chủ repo cấu hình.
 
-Khi default branch có workflow trong tương lai, workflow_dispatch --ref feature vẫn
-được hỗ trợ. Luồng push độc lập với điều đó.
-[GitHub requirement](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+| Operation | Publish | Writer | Deploy |
+|---|---|---|---|
+| checks / feature / PR | Không | Không | Không |
+| bootstrap | Khi AWS_PUBLISH_ENABLED=true | Khi publish thành công và MANIFEST_PUSH_ENABLED=true | Không |
+| release | Như bootstrap | Như bootstrap | Khi CD_ENABLED=true và writer thành công |
+| deploy-existing | Không | Không | Khi CD_ENABLED=true, reconcile cả hai images đã commit |
 
-## 8. Bootstrap V1 rồi deploy-existing
+Bootstrap V1: bật publish, CD=false. Hai workflows build từ đúng source SHA archive,
+không lấy `.env`/node_modules/local DB. Tag đầy đủ Git SHA, từ chối tag đã tồn tại.
+Sau khi hai images thật và manifests đã được commit/merge, bật CD rồi chạy
+`deploy-existing` một component; job đó đồng bộ cả backend và frontend từ latest main.
+Không trông chờ bot push bằng GITHUB_TOKEN sẽ kích hoạt workflow push khác.
 
-Bật feature publish/manifest gates sau khi được phép, CD=false. Push request bootstrap
-được duyệt sẽ chạy backend full tests với MongoDB/Jest guard và frontend build, sau đó
-build/publish SHA images vào ECR lab. Writer chỉ update feature manifests, retry khi
-hai workflows tranh chấp, không ghi main. Tag tồn tại thì fail thay vì overwrite.
+Deployment của hai workflows dùng cùng group `nt548-dev-app`, cancel-in-progress=false.
+Deploy jobs dùng !cancelled() để không tiếp tục một run user đã hủy; điều này vẫn cho
+deploy-existing chạy khi publish/manifest bị skip. Nếu hủy lúc apply đã bắt đầu, operator
+cần kiểm tra tài nguyên có thể đã thay đổi trước khi chạy lại; cancellation không tự undo.
+Pending jobs có thể bị thay bởi job mới; mỗi job đọc latest main và reconcile cả hai
+components để không mất desired state của component còn lại. Nếu main đổi trong
+preflight, job dừng và yêu cầu chạy lại deploy-existing. Concurrency không tự hoàn tất
+một Canary/Blue-Green đang pause; guard chặn thay revision đang pause/abort.
 
-Xác minh hai images thật và Git feature refs. Không apply raw source Rollouts có token;
-renderer gán APP_VERSION theo SHA image. Sau bootstrap, bật CD khi được duyệt:
+Deploy: kiểm tra account/ref/cluster/tags/network/RBAC/controller/LB → render → kiểm tra
+hai SHA tồn tại trên ECR → server dry-run toàn bộ → Mongo/Services/Ingress → DB Ready,
+seed khi collection rỗng → Rollouts Ready/Healthy hoặc pause chủ ý → public HTML/API smoke
+→ Monitoring evidence. Monitoring bootstrap mục 4.1 là bước riêng của provisioner;
+operation bootstrap trên Actions chỉ publish/writer images, không cài Monitoring.
+Không tự cài controller, promote, clear pause hoặc undo.
+
+Preflight yêu cầu Monitoring có trước, kể cả release chỉ frontend, vì deploy job reconcile
+cả hai components. Thiếu template/ServiceMonitor/API quyền đọc sẽ fail trước app apply.
+Sau apply, evidence có timeout 5 phút. Cả backend-stable/backend-canary phải có targets
+UP và request series ngoài /health. V1/rollout Healthy không có pending analysis thì
+chỉ xác nhận scrape/request metrics, không tuyên bố canary đã được kiểm thử.
+
+Với Canary đang pause, cần RPS > 0 trên revision hiện tại (label
+`rollouts_pod_template_hash`), duy trì qua một window 2 phút và có measurement success-rate
+Successful sau window đó. Mất target/series/traffic, đổi revision/AnalysisRun sẽ reset
+window. Phải khởi động tải demo được duyệt ngay khi app/LB sẵn sàng, giữ liên tục khi
+release V2; xem monitoring/README.md mục 5. Không có traffic hoặc quá hạn thì job fail,
+operator kiểm rollout rồi retry deploy-existing cùng desired state; không tự promote/undo.
+Một request public smoke không thay cho tải canary liên tục.
+
+Template vẫn giữ fallback vector(1) khi không có dữ liệu, interval 1m, window 2m,
+threshold 0.95 và failureLimit 1. CI evidence ngăn lấy fallback làm chứng cứ, không biến
+controller thành fail-closed. Query Service-scoped có thể còn dữ liệu stable cũ trong
+window 2m sau đổi selector; vì vậy CI kiểm current revision và chờ full window. Không
+claim tỷ lệ weight từ replica count, hoặc AnalysisRun hoàn tất từ một measurement pass.
+
+## 7. Khi main bắt buộc PR hoặc writer thất bại
+
+Giữ `MANIFEST_PUSH_ENABLED=false`, bật publish, CD=false và chạy bootstrap trên main.
+Operator lấy source SHA từ run thành công, xác minh image trên ECR, cập nhật manifest
+trong working tree sạch với helper `tests/update_image.py --component backend|frontend
+--source-sha SHA --image ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/nt548/COMPONENT:SHA
+--branch main --allow-bootstrap --write`.
+
+Helper chỉ sửa local; nó kiểm tra ancestry/stale tooling và giữ comments/bytes. Chạy khi
+source/tooling không dirty; sau đó mở PR theo quy trình repo, review đúng hai image scalars,
+merge vào main và chạy deploy-existing. Không force push hoặc dùng credential khác để
+vượt protection. Nếu code/tooling thay đổi khiến receipt/SHA cũ không còn hợp lệ, tạo
+commit source mới, publish SHA mới và review lại. Không sửa tag immutable đã tồn tại.
+
+Nếu writer đã fail sau publish, image vẫn còn ECR. Có thể dùng PR như trên và deploy-existing;
+rerun publish cùng SHA sẽ cố ý bị từ chối. Nếu muốn dùng writer tự động, phải kiểm tra rules
+cho phép trước khi bật gate. Không tự tạo Environment thứ ba cho manifest job.
+
+## 8. Demo Argo Rollouts và rollback
+
+Operator dùng context dev và kubectl/Argo Rollouts CLI phù hợp. Có thể cài binaries
+vào thư mục tạm bằng `scripts/install_tools.py --directory PATH --kubectl --rollouts`;
+helper kiểm tra checksum, không cài toàn hệ thống. Workflows tự chuẩn bị kubectl 1.34.3.
+
+Release backend V2 từ main, quan sát pause 10/30/60/100% và promote từng bước:
 
 ```powershell
-python -B k8s-manifests/scripts/request_run.py --branch feat/eks-argo-rollouts-cicd --operation deploy-existing --component backend
-```
-
-Review/commit/push request sau khi được phép; duyệt feature-eks-app. Frontend vẫn check,
-chỉ backend workflow deploy nhưng reconcile cả hai components từ latest FEATURE HEAD.
-Không publish lại V1, không dựa bot push GITHUB_TOKEN để trigger workflow CD khác.
-
-Preflight account/cluster/tags/network/RBAC/controller/LB → server dry-run → DB/Services/
-Ingress → DB Ready/seed khi rỗng → Rollouts Ready/Healthy hoặc manual pause → public
-HTML/API smoke. Không auto-promote hoặc bỏ manual gate. MongoDB emptyDir có thể mất
-data khi thay Pod; seed không xóa collection đã có dữ liệu.
-
-## 9. Canary và Blue-Green V2
-
-Request release riêng component tạo source SHA mới qua nonce, image revision label và
-backend APP_VERSION khác; không phải tự sửa app của Thanh. Behavior/UI có thể giống
-nhau: xác minh images/hashes/selectors/upstream request, không dùng UI giống nhau làm
-bằng chứng version. Demo đổi giao diện/hành vi cần Thanh cung cấp thay đổi hợp lệ.
-
-```powershell
-python -B k8s-manifests/scripts/request_run.py --branch feat/eks-argo-rollouts-cicd --operation release --component backend
-# Sau push/pipeline được duyệt, operator dùng context lab và plugin Argo Rollouts:
 kubectl argo rollouts get rollout backend -n app
 kubectl argo rollouts promote backend -n app
 ```
 
-Backend pause 10%, promote tới 30/60/100%, promote cuối hoàn tất. Không --full khi cần
-chứng minh từng bước. V1 có thể bỏ qua Canary steps. Traffic thật cần requests giới
-hạn /api/posts và NGINX upstream logs map Pod IP/revision hoặc metrics của Minh. Weight
-annotation/replica ratio không thay dữ liệu đo; sampling hữu hạn không cần đúng tuyệt đối.
+Không dùng `--full` khi cần minh chứng từng bước. V1 có thể bỏ qua Canary steps. Tỷ lệ
+traffic cần đo request và map upstream Pod/revision hoặc metrics thật; annotation/replica
+count không chứng minh tỷ lệ. Backend có /health với APP_VERSION, public /api/health
+không tồn tại. AnalysisTemplate/ServiceMonitor đã tích hợp source; patch trong
+monitoring/docs là artifact lịch sử, không áp lại. Background analysis bắt đầu tại
+pause sau 10%, chạy tiếp sau khi CI evidence pass và có thể fail về sau. Duy trì tải,
+kiểm measurement/AnalysisRun và targets trước mỗi promote; không promote hết trong khi
+job đang thu evidence. Auto-abort chưa được chứng minh trên cluster thật. Không có
+traffic/mất metrics có thể khiến template pass mặc định, cần Minh/owner chốt policy
+nếu muốn thay fallback. Frontend không có metrics analysis; manual Blue-Green giữ nguyên.
 
-Frontend release --component frontend: active V1, preview V2, promote thủ công. Preview API:
+Frontend V2: active giữ V1, preview V2, promote thủ công. Preview gọi API qua bridge:
 
 ```powershell
 # Terminal 1
 kubectl port-forward svc/frontend-preview 8081:80 -n app
-# Terminal 2: apiOrigin = http:// + hostname LB lab thật, không /api
+# Terminal 2: apiOrigin là http://hostname LoadBalancer thật, không /api
 python -B k8s-manifests/scripts/preview_proxy.py --api $apiOrigin
-# Mở http://127.0.0.1:8082, kiểm tra revision, sau đó:
+# Mở http://127.0.0.1:8082 rồi kiểm tra image/hash/selector và request.
 kubectl argo rollouts promote frontend -n app
 ```
 
-Pods cũ giữ 300 giây/history 3, ECR giữ tagged images để rollback. /api/health không
-có; public /health thuộc frontend. UI login theo source hiện tại chưa nối backend.
-Abort/undo/failure tests chỉ sau duyệt lab. Abort không revert Git. Tắt feature CD khi
-xử lý sự cố, review khôi phục image trên FEATURE branch rồi reconcile Git/cluster;
-không chỉ undo khi Git vẫn trỏ image lỗi. Script chặn thay revision khác đang pause/
-abort; không clear gate để ép pass. Analysis/auto-abort đợi template thật của Minh.
+Scale-down delay 300 giây, history 3, giữ ECR SHA tags cho rollback. Khi sự cố, đặt
+CD_ENABLED=false; operator có quyền quyết định abort/undo và xử lý pause, sau đó review
+PR khôi phục image trong Git trước reconcile. Abort không revert Git. Writer tự động
+chặn downgrade; không bỏ guard để rollback qua writer. Không áp revision mới khi đang
+pause/abort mà chưa xử lý trạng thái cũ. UI auth chưa nối backend đầy đủ là giới hạn app cũ.
 
-## 10. Danh sách minh chứng cần chụp
+## 9. Destroy đúng thứ tự
 
-| ID | Minh chứng thật |
-|---|---|
-| E01 | Account test, core plan/apply, nodes/controllers Ready (che định danh khi cần) |
-| E02 | Add-ons plan/apply, namespace/Pods/Services/endpoints, CI principal can-i |
-| E03 | LB hostname, frontend V1 và /api/posts có demo data |
-| E04 | Backend feature run: full test, source SHA, Docker/ECR publish |
-| E05 | Frontend feature run: build, source SHA, Docker/ECR publish |
-| E06 | ECR lab immutable tags; feature Git image diff và main không đổi |
-| E07 | Environment approval, preflight/server dry-run/deploy/public smoke |
-| E08 | Canary 10/30/60/100 và traffic đo theo revision |
-| E09–E10 | Analysis pass/fail: BLOCKED tới khi có template thật |
-| E11 | Active/preview khác revision: image/hash/selector và preview request |
-| E12 | Promote frontend, active selector/request chuyển revision |
-| E13 | Abort/rollback được duyệt, Git/cluster khớp và request phục vụ lại |
-| E14 | CI negative: fail test/build thì không publish/update/deploy |
-| E15 | Cleanup lab được duyệt, không đụng shared dev state |
+Chỉ owner thực hiện sau duyệt tác động và kiểm tra đúng account/backend/context:
 
-Không chụp Secrets/kubeconfig/state/plan JSON hoặc credential output. Cloud evidence
-hiện NOT RUN. Cleanup được duyệt riêng: xử lý add-ons/ELB trước core/VPC, không tự destroy.
+1. Đặt AWS_PUBLISH_ENABLED=false, MANIFEST_PUSH_ENABLED=false, CD_ENABLED=false; chờ
+   các jobs đang chạy kết thúc. Backup state an toàn và quyết định giữ hay xóa images/data.
+2. Operator quản trị xóa application resources trong namespace app theo manifests đã render;
+   việc xóa MongoDB làm mất emptyDir demo data. Không xóa namespace trước Add-ons: Terraform
+   đang sở hữu namespace/RBAC. Kiểm tra finalizers và tài nguyên app còn lại.
+   Sau khi Rollouts/AnalysisRuns không còn cần template, provisioner xóa đúng SM
+   `app/backend`, AT `app/success-rate` và ConfigMap dashboard nêu ở mục 4.1 trước khi
+   gỡ Add-ons/CRDs. Không xóa toàn bộ monitoring namespace hoặc objects dùng chung.
+3. Plan destroy rồi destroy **Add-ons** bằng đúng input Grafana/account/state. Helm gỡ
+   ingress Service; chờ AWS LoadBalancer/ENI/SG liên quan được dọn trước Core.
+4. Plan destroy rồi destroy **Core** bằng phiên quản trị IAM/access, đúng input/state.
+   ECR không force_delete: repository có images sẽ chặn destroy. Nếu cần giữ images/repo,
+   dừng và thống nhất ownership/retention riêng trước; nếu đã duyệt mất images thì admin
+   cleanup đúng hai repos rồi plan lại. CI không có BatchDeleteImage/DeleteRepository.
+   Chốt việc xử lý ECR trước Core destroy: apply có thể xóa một phần tài nguyên trước
+   khi gặp lỗi repository không rỗng.
+5. Provider OIDC có sẵn được tham chiếu không bị destroy. Provider do Core tạo sẽ nằm trong
+   destroy plan: admin phải kiểm tra không có consumers khác trước khi duyệt. Không xóa
+   service-linked roles dùng chung. Kiểm tra tài nguyên còn lại/chi phí và bảo vệ backups.
+
+Không có lệnh destroy nào được chạy trong phiên này. Không dùng state rm để né lỗi xóa
+ECR hoặc để bỏ tài nguyên ngoài quản lý. Sau recreate, đối chiếu lại bảng Settings và
+bootstrap images: cùng URI/tên role không chứng minh images, quyền hoặc cluster cũ còn tồn tại.
+
+Lệnh mẫu cho operator sau khi hoàn tất các bước review/dọn app và quyết định ECR trên
+(cung cấp lại TF_VAR_grafana_admin_password an toàn như mục 4):
+
+```powershell
+terraform -chdir=terraform/environments/dev/addons plan -destroy -out=dev-addons-destroy.tfplan
+# Review rồi thực thi; sau đó chờ LoadBalancer/ENI/SG cleanup hoàn tất.
+terraform -chdir=terraform/environments/dev/addons apply dev-addons-destroy.tfplan
+terraform -chdir=terraform/environments/dev/core plan -destroy -out=dev-core-destroy.tfplan
+# Kiểm tra đúng account/state/consumers OIDC và ECR trước khi thực thi.
+terraform -chdir=terraform/environments/dev/core apply dev-core-destroy.tfplan
+Remove-Item Env:TF_VAR_grafana_admin_password
+```
+
+## 10. Kiểm thử, giới hạn và minh chứng
+
+Kết quả local nằm trong [TEST_REPORT.md](TEST_REPORT.md). Chưa chạy AWS plan/apply/destroy,
+OIDC thật, GitHub workflows, ECR push, EKS dry-run/apply, traffic hay rollback thật.
+Operator cần thu minh chứng account/core/addons, negative role/PR/feature cases, ECR SHA,
+manifest PR/writer, preflight/dry-run/smoke, Canary traffic, Blue-Green/rollback và cleanup.
+Toàn bộ frontend Jest đã chạy thêm trong lần tích hợp: 6/7 pass, một assertion sau lọc
+Nature mong 5 cards nhưng nhận 3 với fixture/API local. App/test giữ nguyên; Thanh/owner
+cần thống nhất expectation/fixture. Production build pass; xem TEST_REPORT để phân biệt
+lỗi app có sẵn với các checks Terraform/CI/CD/Monitoring hiện đang pass.
+
+Giữ các pin đã có để tái sử dụng cấu hình được kiểm thử; ingress-nginx retirement vẫn là
+giới hạn của demo, cần quyết định migration controller riêng cho dùng lâu dài. Không
+nâng cấp controller/cluster/app trong công việc đồng bộ này. MongoDB internal nhưng
+không auth/không persistence; không dùng cho dữ liệu thật.
+
+## 11. Networking đề xuất và xử lý timeout TCP 443
+
+Final review 04/12/2026. Phần này là đề xuất để owner duyệt trước triển khai, không phải
+thay đổi đã áp dụng. Không thay VPC CIDR, subnet CIDRs, public_access_cidrs hoặc endpoint
+settings trong lượt review. Không có thử nghiệm kết nối EKS thật để xác nhận nguyên nhân
+của timeout cũ; không được kết luận chỉ từ source rằng lỗi mạng đã được khắc phục.
+
+VPC CIDR 10.0.0.0/16 khác public_access_cidrs: biến thứ hai là danh sách IP nguồn được
+phép tới EKS public API. IP máy operator /32 không bao phủ runner GitHub-hosted động.
+OIDC/STS thành công chỉ xác nhận authentication AWS, không tạo route TCP tới Kubernetes.
+
+| Phương án | GitHub-hosted standard | Chi phí mạng tăng thêm | Đánh giá |
+|---|---|---|---|
+| Public + private API; chỉ allow IP máy operator /32 | Runner thường không vào được | Không cần tài nguyên mới | Dễ lặp timeout 443; không chọn cho runner động |
+| Public + private API; owner duyệt public API IPv4 0.0.0.0/0 cho demo | Tương thích trực tiếp | Không thêm bastion/VPN/private endpoint service | Đề xuất demo ngắn; mở phạm vi tiếp cận API nhưng vẫn bắt buộc IAM/RBAC/OIDC/TLS |
+| Public + private API; allow toàn bộ GitHub Actions IP ranges | Có thể chạy nhưng ranges thay đổi | Có chi phí vận hành allowlist/quota | GitHub không khuyến nghị; không chọn |
+| Larger GitHub-hosted runner có static IP và allow dải IP đó | Có, cần loại runner/gói đủ điều kiện | Runner trả phí và điều kiện tổ chức/plan | Hợp lý cho vận hành dài hạn; chưa xác nhận phù hợp repo cá nhân |
+| Private-only API với runner trong VPC hoặc tunnel/bastion được quản lý | Không kết nối trực tiếp từ hosted standard; cần hạ tầng bổ sung | EC2/VPN/tunnel và quản trị | Cách ly mạng tốt hơn, cần triển khai riêng và review quyền; chưa thuộc baseline này |
+
+**Chọn cho demo hiện tại:** giữ public + private EKS API, worker nodes private, single NAT
+và GitHub-hosted ubuntu-24.04. Đề xuất owner CHỦ ĐỘNG duyệt input public_access_cidrs chứa
+0.0.0.0/0 cho phiên demo. Đây không phải default mới; helper/Terraform vẫn yêu cầu input
+explicit và không file input nào được tự sửa. Nếu owner không chấp thuận phạm vi public
+này, chưa bật CD: chuyển sang runner static-IP hoặc network/tunnel được duyệt trước.
+Không cấp eks:UpdateClusterConfig cho Deployer để tự mở/đóng CIDR từng run.
+
+Các controls bắt buộc trước bật CD: exact main deployment restrictions trên cả hai
+Environments, reviewers theo policy nhóm, exact repository/environment/audience trust,
+hai roles/boundaries tách, EKS group/RBAC hẹp, TLS verification và ba gates. Public
+network access không cấp anonymous Kubernetes quyền và không thay đổi IAM/RBAC.
+Không mở SSH vào nodes, không public MongoDB, không đổi app LoadBalancer để xử lý API 443.
+
+NAT hiện phục vụ egress của private nodes; thêm NAT không giải quyết kết nối từ runner
+vào EKS public endpoint. App ingress LoadBalancer cũng không phải EKS API. Cluster SG
+kiểm soát private API/kubelet; public API dùng public_access_cidrs. Không mở SG bừa để
+vượt timeout hoặc vô hiệu TLS.
+
+cloud.py đã bổ sung read-only endpoint_probe trước kubectl: DNS → TCP 443 (timeout hữu
+hạn, thử địa chỉ khác) → TLS kiểm chứng hostname bằng cluster CA từ DescribeCluster.
+Thông báo phân biệt lỗi DNS/TCP/TLS, gợi ý CIDR/egress/firewall/VPN nhưng không đổi chúng.
+Probe pass không chứng minh Kubernetes authorization hoặc workload readiness: preflight,
+server dry-run, wait và smoke vẫn chạy sau đó. Các tests probe là mock, không kết nối AWS.
+
+Operator có thể kiểm tra trên đúng máy/runner thực sau khi được phép:
+
+```powershell
+$endpoint = aws eks describe-cluster --name nt548-dev-cluster --region us-east-1 --query cluster.endpoint --output text
+$apiHost = ([uri]$endpoint).DnsSafeHost
+Resolve-DnsName $apiHost
+Test-NetConnection $apiHost -Port 443
+# So sánh public_access_cidrs với egress thực của runner bằng phiên quản trị.
+# Sau OIDC/identity và kubeconfig đúng, phân biệt timeout với Unauthorized/Forbidden.
+```
+
+Trên Actions, mỗi job có egress khác nhau; không dùng IP lấy ở một job trước để assume
+job deploy có cùng IP. Không tự suy ra root cause timeout cũ khi chưa có config/log/mạng
+thật. Nếu TCP/TLS vẫn lỗi dù CIDR được duyệt, kiểm tra DNS split-horizon, VPN/proxy,
+outbound firewall và endpoint access; tăng timeout không thay thế kiểm tra reachability.
+
+Về chi phí: phương án đề xuất không thêm hạ tầng mạng so với baseline. Public standard
+GitHub-hosted runners được miễn phí theo chính sách GitHub public repo; AWS EKS, nodes,
+NAT/EIP, LoadBalancer, EBS và data transfer vẫn tính phí. Không coi toàn bộ demo là miễn phí.
+
+**Blocker ngân sách trước deploy:** theo lịch AWS, EKS 1.34 hết standard support ngày
+02/12/2026. Tại ngày review 04/12/2026, phí control plane extended support là 0.60 USD/giờ
+(khoảng 438 USD/730 giờ, CHƯA tính các tài nguyên khác), thay vì standard 0.10 USD/giờ.
+Owner cần chọn chấp nhận phí cho demo ngắn hoặc review nâng phiên bản/chart/CLI/schema
+sang baseline standard-support phù hợp. Không tự nâng phiên bản hoặc bật auto-upgrade
+để né phí; cloud.py hiện cố ý kiểm tra 1.34. Retirement ingress-nginx vẫn cần quyết định
+riêng cho vận hành dài hạn, không đổi controller trong lượt này.
+
+Nguồn chính thức dùng trong review:
+[GitHub-hosted networking](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+[larger/static runners](https://docs.github.com/en/actions/how-tos/manage-runners/larger-runners/manage-larger-runners),
+[EKS endpoint networking](https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html),
+[EKS version calendar](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html),
+[EKS pricing](https://aws.amazon.com/eks/pricing/), [VPC pricing](https://aws.amazon.com/vpc/pricing/).
+
+## 12. Điều kiện commit và điều kiện deploy
+
+Final review cho phép kết luận về source local, không thay cho acceptance trên AWS.
+Dev/OIDC đã commit `05f6d41`; main Monitoring `8675abe` đã merge local vào feature bằng
+`ef42496`. Các sửa tích hợp bổ sung và tài liệu đang ở working tree để review/commit
+có chọn lọc; audit untracked có sẵn là artifact riêng, không mặc định stage tất cả.
+Không tạo commit bổ sung/push hoặc merge feature vào main trong phiên này.
+
+Trước push/triển khai thực cần operator xử lý:
+
+- Nếu từng dùng default Grafana cũ, đổi password bằng quy trình bảo mật; lịch sử Git
+  public vẫn chứa default đó dù source mới đã bỏ. Không tự rewrite history/force push.
+- Xác nhận account, state ownership, existing OIDC provider và IAM/bootstrap permissions.
+- Duyệt phương án mạng/CIDRs runner; input chưa được tự thay, timeout 443 chưa live-verified.
+- Chốt phí EKS 1.34 extended support hoặc kế hoạch nâng cấp được review riêng.
+- Hiếu cấu hình/kiểm chứng bảng GitHub Settings mục 5, branch protection và đường writer
+  trực tiếp hoặc publish → PR review → deploy-existing; chưa kiểm tra Settings account thật.
+- Thực hiện Core/Add-ons/RBAC, provisioner Monitoring bootstrap và cloud acceptance
+  có kiểm soát theo checklist PROGRESS_AND_NEXT_STEPS.md; chưa E2E VERIFIED.

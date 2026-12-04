@@ -4,7 +4,7 @@
     {
       "Effect": "Allow",
       "Action": "eks:DescribeCluster",
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1"
@@ -15,8 +15,8 @@
       "Effect": "Allow",
       "Action": "ecr:DescribeImages",
       "Resource": [
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
       ],
       "Condition": {
         "StringEquals": {

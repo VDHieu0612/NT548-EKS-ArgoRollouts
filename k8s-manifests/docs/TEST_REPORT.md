@@ -1,58 +1,316 @@
-# TEST_REPORT — feature isolation và Terraform
+# TEST_REPORT — tích hợp Monitoring với Dev/OIDC
 
-29/11/2026 (Asia/Saigon). Branch feat/eks-argo-rollouts-cicd; HEAD đầu lượt 07e1528.
-Không push/merge/AWS plan/apply/destroy/ECR publish/EKS deploy. Không đọc credentials,
-kubeconfig hoặc Terraform state của người dùng trong static checks.
+## Sửa test isolation trên Pull Request — 04/12/2026
 
-## Kết quả thật
+Baseline `8be9f1a` gồm cả Terraform cross-platform checksums và PromQL Docker permissions
+đã pass. Đợt này chỉ thay Python tests/test fixtures/test harness và report này. Không
+sửa security guard, production scripts, workflows/permissions, IAM/OIDC, Terraform/locks,
+Monitoring source/policies hoặc kiến trúc. Không AWS, Kubernetes thật, merge main,
+commit/push hoặc sửa GitHub environment ở cấp workflow.
 
-| Kiểm tra | Phương pháp | Kết quả |
+### Nguyên nhân chính xác của 4 failures
+
+Đã chạy lại source trước sửa dưới context PR giả lập: 97 tests, đúng 4 failures, không
+errors. `common.deployment_branch()` kiểm event trước ref và trước mọi cloud boundary.
+Hai fixture chỉ patch `GITHUB_REF=''`, vẫn kế thừa `GITHUB_EVENT_NAME=pull_request`.
+Guard vì thế từ chối đúng với `Only main push or workflow_dispatch may perform cloud
+operations.`, trước khi test tới nhánh lỗi đang muốn kiểm chứng.
+
+| Test trước sửa | Nhánh cần kiểm tra | Kết quả thực khi ambient event là PR |
 |---|---|---|
-| Terraform format | fmt -recursive terraform; fmt -check -recursive terraform | PASS |
-| Core feature | Init backend=false; validate -no-color trong scratch | PASS |
-| Add-ons feature | Tương tự, validate lại sau password YAML encoding | PASS |
-| Dev | Init backend=false và validate trong scratch | PASS |
-| Workflow syntax | Actionlint 1.7.12 cho hai workflows | PASS, exit 0 |
-| Cross-references/contracts | tests/validate.py | PASS, 11 app objects và hai branch-aware workflows |
-| Python regression | unittest discover -s k8s-manifests/tests -p test_*.py -v | PASS, 55 tests, 55.587 giây (full suite cuối sau mandatory branch/receipt guards) |
-| Kiểm tra sau chỉnh scope Environment | Discover riêng test_contracts.py, validate.py và actionlint sau chuyển vars xuống step env | PASS 6/6 contracts, lint/validator pass; không cần lặp full suite |
-| Feature rendered schemas | Fixture lab prefix + schema_check.py | PASS, 9 standard + 2 Rollouts, 0 invalid/error/skipped |
+| test_cloud.CloudGuardTests.test_ecr_denied_does_not_get_treated_as_absent_image | ECR read denied → Cannot establish | Event guard từ chối trước aws_identity/ECR mock |
+| test_cloud.CloudGuardTests.test_ecr_existing_tag_blocks_docker_and_push | Image SHA đã tồn tại → already exists | Event guard từ chối trước ECR mock |
+| test_monitoring_integration.DeploymentSequenceTests.test_evidence_failure_fails_job_without_promote_undo_or_monitoring_writes | Sau apply/smoke → no canary traffic | Event guard từ chối trước latest_tree/cluster/preflight |
+| test_monitoring_integration.DeploymentSequenceTests.test_missing_monitoring_prevents_any_application_apply | Monitoring preflight → monitoring missing | Event guard từ chối trước preflight mock |
 
-Terraform scratch: C:\Users\capta\AppData\Local\Temp\nt548-feature-validate-ahdmmmj1.
-Chỉ copy .tf và YAML/JSON templates; không state/tfvars/credentials, không migration.
-Provider binaries có chữ ký HashiCorp, cache trong scratch, không cài toàn hệ thống.
-Lockfiles về repo chỉ chứa versions/checksums: AWS 5.100.0, Helm 2.17.0, Kubernetes
-2.38.0. CLI Terraform 1.17.1 Windows AMD64. Validate không chứng minh IAM/quota/runtime.
+Feature push có event push nên không lộ lỗi kế thừa event. Không sửa production guard
+để làm test qua. Full before-fix PR run: `Ran 97 tests in 77.035s; FAILED (failures=4)`.
 
-Render fixture account 123456789012, SHA 40 ký tự b là dữ liệu test, không image thật.
-Kubeconform 0.8.0/Kubernetes schema 1.34.0. Rollout CRD v1.7.2 SHA256:
-11dadf348af80aa67b0a139f440427974c02a6ec76d473841ebdc21af66d6cee.
-RBAC 8 objects đã pass schema ở lượt trước, không đổi lượt này; không lặp Docker tests.
+### Phạm vi sửa và rà soát toàn bộ tests
 
-## Regression trọng tâm
+- `github_fixture.py`: context manager test-only dùng patch.dict(clear=True), loại mọi
+  GITHUB_*/RUNNER_* kế thừa rồi nạp context tối thiểu rõ ràng. Giữ PATH/TEMP/OS settings
+  để Git và HTTP fixtures hoạt động; khôi phục toàn bộ môi trường khi thoát/lỗi. Helper
+  đăng ký addCleanup/ExitStack, tương thích Python 3.10, không dùng TestCase.enterContext.
+- `test_cloud.py`: CloudGuardTests dùng synthetic main push để tới đúng nhánh ECR mock.
+- `test_monitoring_integration.py`: DeploymentSequenceTests.exercise dùng cùng fixture;
+  giữ nguyên mocks cloud.run/latest_tree/cluster/preflight/current_rollout/seed/wait/smoke/
+  evidence. Vì vậy pipeline errors kiểm chứng được tại đúng stage và không gọi cloud thật.
+- `test_branch_policy.py`: context của từng test rõ ràng; ref mismatch phải trả đúng
+  Workflow ref, PR event với main ref phải trả đúng Only main push. Trước đây ref test
+  có thể pass vì lý do sai khi kế thừa event PR. Thêm main/local/dispatch allowed checks
+  và deny tests gọi publish/deploy/cluster thật ở entrypoint nhưng mock mọi boundary.
+- `test_git_writer.py`: cô lập cả command-file paths. common.output() có thể ghi vào
+  GITHUB_OUTPUT thật nếu kế thừa; writer fixtures nay không chạm runner output/env files.
+  Git commits/fetch/push trong regression chỉ thuộc temporary local bare repositories.
+- `test_github_fixture.py`: kiểm không ghi command file, giữ PATH, restore cả khi exception
+  và local context không kế thừa GITHUB_*/RUNNER_*.
+- Rà tất cả test_*.py và environment reads của production helpers: các test render/IAM/
+  contract/update-image dùng config/source/temp Git riêng; endpoint probe mock DNS/TCP/TLS,
+  Monitoring dùng fake kube/API và HTTP loopback. read_request.operation nhận event/branch
+  bằng arguments. Không còn test nào chỉ xóa ref rồi vô tình dùng event thật của runner.
 
-Local bare remotes chứng minh writer feature update đúng feature ref/prefix, main SHA
-không đổi; main images bị từ chối trên feature. Race/non-fast-forward retry/stale
-source/protection denial/no-force/no-diff/dirty-file/bootstrap preservation vẫn pass.
-Chỉ commit/push trong temporary repositories fixture, không repository dự án/GitHub.
+8 tests mới đưa Python regression từ 97 lên 105: 5 branch-policy tests và 3 fixture tests.
+Các deny cases bao gồm PR với main ref, feature push với config DEPLOY_BRANCH=main,
+feature workflow_dispatch, pull_request_target/schedule/unknown. Cả publish, deploy và
+cluster phải raise trước aws_identity/run/latest_tree/endpoint_probe/subprocess; các
+mock đó đều assert_not_called. Không mock deployment_branch để bỏ qua security guard.
 
-Branch policy kiểm tra ref/target, unknown branch, ECR/cluster separation hai chiều,
-push deploy-existing trước khi có default workflow, PR chỉ checks, publisher/writer account mismatch hoặc receipt rỗng bị từ chối, single-component
-request không vô tình publish component kia. Cloud guard tests là mock, không xác
-minh AWS/EKS authorization hoặc network thật. Không dùng synthetic tests làm evidence cloud.
+### Matrix độc lập và kết quả thực tế
 
-## Chưa thực hiện
+`run_context_matrix.py` chạy cả hai Python suites trong subprocess mới cho từng context.
+Nó loại ambient GitHub/runner/AWS variables, nạp event/ref/name/head/base giả lập; command
+files GITHUB_OUTPUT/ENV/PATH/STATE/STEP_SUMMARY nằm trong sandbox, kiểm không bị sửa. Không
+patch workflow thật. Trong child, subprocess ngoài Git/Python và kết nối ngoài loopback
+bị fail ngay, để phát hiện cloud boundary chưa mock. Các HTTP loopback và Git fixture
+là I/O local có chủ đích, không phải cloud operations.
 
-| Hạng mục | Trạng thái |
+| Context ngoài suite | GitHub event / ref | App/tooling regression | Monitoring | Command files |
+|---|---|---|---|---|
+| local | Không GitHub/runner context | PASS 105/105 (4.632s) | PASS 30/30 (1.554s) | Không tạo |
+| feature_push | push / refs/heads/feat/fixture | PASS 105/105 (4.669s) | PASS 30/30 (1.470s) | Không đổi |
+| main_push | push / refs/heads/main | PASS 105/105 (4.319s) | PASS 30/30 (1.778s) | Không đổi |
+| pull_request | pull_request / refs/pull/42/merge, head feat/fixture, base main | PASS 105/105 (4.050s) | PASS 30/30 (1.389s) | Không đổi |
+| workflow_dispatch | workflow_dispatch / refs/heads/main | PASS 105/105 (4.161s) | PASS 30/30 (1.495s) | Không đổi |
+
+Matrix chạy Ubuntu 24.04/Python 3.12 trong Linux container, non-root UID:GID 10001:10001.
+Không mount Docker socket, AWS config, kubeconfig hoặc credentials; source-only snapshot
+không chứa audit/ignored inputs/history. Tổng 675 test executions, 0 failures/errors/
+skips; matrix container exit 0. Đây là runtime tests local, chưa phải GitHub PR run thật.
+
+Chạy thêm trên Windows/Python 3.10 với ambient PR: app/tooling 105/105 (103.211s), Monitoring
+30/30 (6.053s), 0 failures/errors/skips, có cùng process/network fence. Contracts validate.py
+cũng pass 11 objects và hai workflow contracts. AST/diff checks pass; tất cả production
+scripts/workflows, IAM/Terraform/locks, Monitoring và audit so với HEAD giữ nguyên.
+
+Lệnh chạy lại local (chỉ test harness, không đặt env trong workflow):
+
+```powershell
+python -B k8s-manifests/tests/run_context_matrix.py --log-dir "$env:TEMP/nt548-context-matrix"
+```
+
+```bash
+python -B k8s-manifests/tests/run_context_matrix.py --log-dir /tmp/nt548-context-matrix
+```
+
+Log trước/sau và JSON từng suite được giữ ngoài repo ở thư mục TEMP của phiên kiểm tra.
+Không chạy lại AWS/deploy, Terraform hoặc Docker semantics đã pass vì source của các
+phần đó không đổi. Giữ các bằng chứng và giới hạn của đợt trước trong các mục bên dưới.
+Cần commit/push/rerun PR để xác nhận cả ba workflow thật trên GitHub.
+
+## Bản ghi các đợt kiểm tra trước
+
+## Sửa tương thích CI Linux — 04/12/2026
+
+Baseline `a92c0be` đã có checksums Windows/Linux cho cả hai provider lock files. Đợt
+này chỉ sửa `monitoring/tests/promql_test.py`, thêm `test_promql_runner.py` và cập nhật
+report này. Không đổi lock files/provider versions, PromQL/scenarios/thresholds, SM/AT,
+dashboard, k6 policy hoặc kiến trúc. Không AWS, merge main, commit/push hay GitHub Settings.
+
+### Nguyên nhân đã tái hiện
+
+Python TemporaryDirectory trên Linux tạo directory mode `0700`, owner là runner. Image
+`quay.io/prometheus/prometheus:v2.53.1` mặc định `nobody`, UID:GID `65534:65534`. Runner
+trong replay là `10001:10001`. Bind mount `:ro` giữ quyền POSIX: nó chặn ghi, không cấp
+quyền traverse/read cho UID khác. Vì vậy promtool không stat được syntax-rules.yaml;
+chưa tới bước parse PromQL. Đây không phải lỗi cú pháp của 17 expressions.
+
+Bản source trước sửa được chạy trên Linux filesystem thật trong Docker volume (không
+mount fixture từ ổ C:). Kết quả đúng lỗi CI: exit 1, `permission denied`. Windows Docker
+Desktop chia sẻ file qua lớp filesystem khác nên lượt test Windows trước đây không bộc
+lộ ràng buộc owner/mode POSIX này. Không suy rộng rằng mọi backend Docker Desktop đều
+bỏ qua Unix permissions.
+
+Tham khảo chính thức: [Python tempfile](https://docs.python.org/3/library/tempfile.html#tempfile.mkdtemp),
+[Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/),
+[Docker container user](https://docs.docker.com/engine/containers/run/#user).
+
+### Cách sửa và kiểm tra least privilege
+
+- POSIX: thêm `--user <os.getuid()>:<os.getgid()>`, dùng đúng identity tạo fixture.
+  Runner test vẫn non-root `10001:10001`; không hardcode UID/GID của image hoặc runner.
+- Windows: giữ default image user, không gọi getuid/getgid vốn không có trên Python Windows.
+- Giữ `--network none`, bind mount `/work:ro`, timeout và truyền exit code lỗi nguyên vẹn.
+  Không chmod/chown fixture, không root retry, privileged container, chmod 777 hoặc skip tests.
+- Test Linux thêm umask 077: directory vẫn `0700`, cả ba generated YAML files `0600`,
+  owner `10001:10001`; promtool check/test rules đều pass. Kiểm tra thực còn xác nhận
+  container đọc được private fixture nhưng ghi bị `Read-only file system`.
+- Ba regression tests kiểm identity POSIX, Windows không có UID APIs, không đổi mode,
+  mount read-only/network none và lỗi được trả lại sau đúng một lần chạy, không nâng quyền.
+
+### Rà các scripts khác
+
+`k6_smoke_test.py` chạy image user k6 `12345:12345`, truyền JS qua stdin (`-i`, run `-`),
+không mount temporary directory; không gặp lỗi owner traversal tương tự và không cần sửa.
+`cloud.py` gửi Docker build context bằng client/daemon API, không bind mount private
+context cho một UID khác. Terraform helper, schema checker, writer/kubeconfig temp files
+và executable installer chạy subprocess cùng host identity; không có Docker bind-mount
+cross-UID tương tự trong các đường dẫn đó. Không mở rộng quyền cho những scripts này.
+
+### Kết quả thực tế
+
+| Môi trường / kiểm tra | Kết quả |
 |---|---|
-| Terraform plan/apply core/add-ons trên account thật | NOT RUN: cần account/ARN/CIDRs/budget và duyệt |
-| STS/gh Secret updates, GitHub settings | NOT RUN: helpers chỉ được chuẩn bị |
-| Branch push/GitHub checks/build/publish/writer thật | NOT RUN: chưa được phép |
-| EKS preflight/server dry-run/apply/public smoke | NOT RUN: chờ infra/quyền/approval |
-| Canary traffic/Blue-Green promote/abort/rollback | NOT RUN: cần V1/V2 thật, manual approvals |
-| Analysis/auto-abort | BLOCKED: Minh chưa cung cấp interface/template thật |
-| Cleanup lab | NOT RUN: phê duyệt riêng |
+| Linux bản cũ, image default nobody vs runner 10001, temp 0700 | Tái hiện exit 1 / permission denied như CI |
+| Linux bản sửa, temp 0700 và YAML 0600 | PASS 17 expressions / 17 scenarios, không nới mode |
+| Linux read-only negative control | Đọc được, ghi bị từ chối bởi read-only filesystem |
+| Windows Docker Desktop, promql_test.py | PASS 17 expressions / 17 scenarios |
+| Windows k6_smoke_test.py | PASS 5/5, giữ exit 0/99/107 theo từng case |
+| Windows Monitoring unittest | PASS 30/30, gồm 3 tests mới |
+| Ubuntu replay: Prepare validators | PASS venv + requirements |
+| Ubuntu replay: source-only Terraform | PASS validate Core/Add-ons và 10/10 mock plans; checksum Linux từ baseline hợp lệ |
+| Ubuntu replay: contracts + regression + tools/lint + schemas | PASS 97/97 tests (4.507s), 11 objects/contracts, Actionlint, 23 standard objects + dashboard ConfigMap, cả hai Rollout CRDs |
+| Ubuntu replay: Monitoring contracts/schemas/unit | PASS 30/30 (1.369s), SM/AT pinned CRDs, dashboard 12 panels |
+| Ubuntu replay: cuối workflow PromQL + k6 | PASS 17 expressions / 17 scenarios và k6 5/5 sau adapter mạng local bên dưới |
+| Source invariants / whitespace | Canonical Monitoring sources, provider locks và audit không đổi; git diff --check PASS |
 
-Kết quả frontend build, backend 23 unit tests và 10 Jest/seed guards cũ không được
-báo là chạy lại lượt này. RUNBOOK E01–E15 nêu ảnh cần chụp thật; chưa có cloud evidence,
-không tuyên bố toàn hệ thống E2E VERIFIED.
+Replay chạy các `run` commands lấy trực tiếp từ ci-infrastructure.yml, trên Ubuntu 24.04
+container/Linux WSL2 kernel, Python 3.12, Terraform 1.17.1, Docker CLI 28.5.1/server 29.7.2.
+Tests chạy non-root UID:GID 10001:10001; source/temp trên Linux volume với cùng absolute
+path phía Docker daemon để nested bind mounts đọc đúng fixture. Chỉ dùng source snapshot,
+không copy audit/ignored inputs/credentials/Git history. Hạ tầng harness chỉ ở TEMP/local
+Docker, không thêm workflow/architecture mới. Không dùng --privileged.
+
+Giới hạn replay mạng: lượt cuối đầu tiên PromQL pass nhưng k6 good-traffic case fail
+connection refused. Docker Desktop ánh xạ host-gateway thành `192.168.65.254` (Windows
+host), trong khi fake HTTP backend của replay chạy trong Linux host network namespace.
+Harness local được adapter đúng một đối số host.docker.internal:host-gateway sang gateway
+Linux bridge thực `172.17.0.1`, tương ứng đường tới host của Docker native Linux; chạy lại
+nguyên step cuối được exit 0, cả 5 k6 cases pass. Adapter chỉ nằm ngoài repo trong harness,
+không sửa k6_smoke_test.py, workflow hay Docker daemon settings. Các bước trước đó đã pass
+và không phụ thuộc adapter này. Không gọi kết quả đó là GitHub-hosted Actions đã xanh.
+
+Lệnh kiểm tra Linux với permissions chặt hơn sau sửa:
+
+```bash
+(umask 077; python -B monitoring/tests/promql_test.py)
+python -B monitoring/tests/k6_smoke_test.py
+python -B -m unittest discover -s monitoring/tests -p 'test_*.py' -v
+```
+
+Kết luận: nguyên nhân quyền truy cập đã tái hiện và sửa; toàn bộ run steps Infrastructure
+CI đã được thực thi local trên Linux với giới hạn network harness nêu rõ. Cần commit/push
+và rerun trên GitHub runner để xác nhận run thật. Không triển khai AWS hoặc sửa main.
+
+## Bản ghi tích hợp trước đợt sửa CI
+
+Các số liệu ở các mục tiếp theo thuộc lần bàn giao tích hợp trước baseline a92c0be;
+số Monitoring tests mới là 30 theo bảng cập nhật phía trên. Lỗi frontend Jest cũ vẫn
+được lưu lại, không thuộc Infrastructure CI hay đợt sửa quyền Docker này.
+
+04/12/2026 (Asia/Saigon). Baseline Dev/OIDC `05f6d41`, main Monitoring `8675abe`, merge
+local `ef42496` trên feature. Kết quả bên dưới chạy trên source sau các sửa tích hợp.
+Không gọi AWS account APIs, Terraform apply/destroy, EKS thật hoặc GitHub write/trigger.
+Writer regression chỉ commit/push trong temporary bare repositories fixtures.
+
+## Kết quả thực tế
+
+| Kiểm tra | Cách thực hiện | Kết quả |
+|---|---|---|
+| Dev/OIDC + analysis contracts | `python -B k8s-manifests/tests/validate.py` | PASS, 11 objects và workflow contracts |
+| Python app/tooling regression | unittest discover k8s-manifests/tests `test_*.py` | PASS 97/97, lần cuối 75.350s |
+| Monitoring unit regression | unittest discover monitoring/tests `test_*.py` | PASS 27/27 |
+| Terraform | check_terraform.py, source-only scratch, backend=false/readonly locks, validate hai roots và mock_provider plan | PASS hai roots; 10/10 mock runs |
+| Terraform fmt | `terraform fmt -check -recursive terraform` | PASS |
+| IAM | validate_policies.py --account-id 123456789012, không --aws-profile | PASS 55 local authorization cases + reference/quota checks |
+| Workflow syntax | Actionlint 1.7.12, cả ba workflows | PASS |
+| App/RBAC/dashboard schemas | Kubeconform 0.8.0 strict Kubernetes 1.34.0 | PASS 23 standard objects + 1 generated dashboard ConfigMap; 0 invalid/error/skipped |
+| Rollout schema | Pinned Argo Rollouts v1.7.2 CRD, reject unknown fields | PASS cả source và rendered |
+| Monitoring contracts/schema | validate_monitoring.py --schemas, pin Argo v1.7.2 và prometheus-operator v0.75.1 CRDs | PASS SM/AT, analysis reference, 12 panels và k6 |
+| Rendered integration | Main fixture account/SHA, overlay renderer output trong scratch, chạy Monitoring validator và app/RBAC/dashboard schemas | PASS; analysis không bị renderer loại bỏ |
+| Helm compatibility | Helm template kube-prometheus-stack 61.3.2, release prometheus, đúng Terraform selector setting, password fixture | PASS Service name/9090, SM selector {} và namespace selector {}, sidecar label grafana_dashboard=1, NAMESPACE=ALL |
+| PromQL syntax/semantics | promtool v2.53.1 trong Docker --network none | PASS 17 expressions, 17 synthetic scenarios |
+| PromQL negative control | Chỉ trong generated fixture bỏ numerator `or on() vector(0)` | Phát hiện FAIL mong đợi: 100% 5xx trả 1 thay vì 0; source không đổi |
+| k6 bounded smoke | k6 0.54.0 với HTTP backend giả local | PASS 5/5: good exit 0, 50% 500 exit 99, rate/duration/path guards exit 107 |
+| Jest/seed guards | Node --test, Jest thật từ dependency cache disposable | PASS 10/10 khi chạy lại riêng |
+| Backend app | Seed disposable local MongoDB 7.0.16, guarded full npm test qua run-backend-tests.cjs | PASS 37/37, 2/2 suites, independent reporter xác nhận không skipped/incomplete; 33.605s |
+| Frontend production | npm run build trong scratch, Node 22, dependency locks khớp | PASS TypeScript + Vite |
+| Frontend Jest toàn bộ | npm test -- --runInBand --ci, backend local:3001 + seed sample | FAIL 1/7; 6 pass, 1 suite pass/1 fail. Chi tiết bên dưới |
+| Helpers/Python syntax | AST parse; chạy bootstrap_monitoring.py mặc định, parse output | PASS, chỉ render đúng SM/AT/ConfigMap, không cloud |
+| Source security bổ sung | Gitleaks 8.30.1, redact 100%, chỉ 18 files sửa/thêm của lần tích hợp, loại audit có sẵn | PASS, 0 detector findings; không phải full-history rescan |
+| Whitespace/audit | git diff --check; SHA256 audit so với trước merge | PASS; audit giữ untracked, nội dung không đổi |
+
+Terraform CLI 1.17.1; locks AWS 5.100.0, Helm 2.17.0, Kubernetes 2.38.0 giữ nguyên.
+Provider cache chỉ tái sử dụng ở TEMP. check_terraform loại state/tfvars/.terraform và
+AWS_/TF_VAR_/workspace overrides khỏi scratch; không plan state thật. Schema checks và
+IAM reference tải tài liệu public, không phải account API. Các tools/images local được
+chuẩn bị để test, không cài controller lên cluster. Dependency cache backend/frontend có
+package-lock khớp source; app sources/tests chạy trong scratch, không đọc .env/DB thật.
+
+## Phạm vi regression và kết luận Monitoring
+
+97 Python tests gồm 76 tests Dev/OIDC đã có và 21 tests tích hợp mới. Các guards cũ về
+main/ref/event, hai Environments, OIDC job permissions, immutable image/writer fingerprint,
+branch protection, race/stale/dirty/ancestry, manifest editing, pause/abort, seed và preview
+được giữ. Test deploy sequence xác nhận thiếu Monitoring preflight chặn mọi app apply;
+evidence fail truyền lỗi sau public smoke và không promote/undo hoặc tạo Monitoring.
+
+Bootstrap tests kiểm dry-run cả ba objects trước apply và fail không ghi nếu dry-run
+bị từ chối. Preflight tests kiểm thiếu resource, live spec drift/threshold/dryRun, API
+proxy denied/error. Evidence tests kiểm V1 Healthy, missing/down target, probes-only,
+missing series, zero/NaN current-revision RPS, old measurement, scrape gap, đổi revision/
+AnalysisRun, fresh measurement và analysis fail/abort. RBAC tests chặn Monitoring create,
+kiểm named GET proxy và CI path filters/read-only permissions.
+
+27 Monitoring tests giữ load-tool regression và thêm duplicate YAML keys/missing
+analysis/wrong startingStep; fixtures không chèn analysis trùng vào rollout đã tích hợp.
+PromQL tests chứng minh 100% 5xx = 0 nhờ numerator guard; 4xx không tính lỗi, stable và
+probe isolation, NaN fallback và dedup theo Pod. Bốn no-data scenarios đều trả 1 như
+query gốc; CI current-revision query không đếm traffic stable cũ dưới canary Service.
+
+Không đổi canonical AnalysisTemplate/ServiceMonitor/dashboard JSON/k6 script so với main.
+Không đổi threshold 0.95, failureLimit 1, interval 1m, window 2m hoặc fallback policy.
+Template fail-open khi không metrics/traffic là giới hạn đã biết. Evidence CI là kiểm
+chứng thêm tại thời điểm deploy; background analysis còn chạy sau CI pass, cần operator
+xem từng measurement và giữ traffic trước promote. Chưa có bằng chứng auto-abort thật.
+
+## Lỗi và giới hạn phát hiện khi chạy
+
+- Frontend `app/frontend/src/__tests__/integration/home.test.tsx:83`: sau click Nature,
+  assertion mong 5 featuredPostCard nhưng nhận 3. Đây là suite phụ thuộc dữ liệu/API local;
+  nó đã có comment về phản hồi 3 nhưng vẫn assert 5. Source test, home-page và sample
+  posts giữ nguyên so với commit Dev/OIDC trước merge; app không đổi trong main merge.
+  Không sửa expected count hoặc dữ liệu app để làm xanh. Thanh/owner cần thống nhất
+  contract UI/fixture/test. Frontend workflow hiện dùng production build, không chạy
+  npm test; lỗi này không thuộc path integration mới nhưng ngăn tuyên bố tất cả app
+  regressions đều xanh. Có warning JSDOM window.scrollTo ở App test (test đó pass).
+- Lần Jest/seed guard đầu: 9 pass, 1 timeout 30s và EBUSY lúc cleanup fixture trên Windows
+  khi chạy song song các suite/image download. Chạy lại riêng với concurrency=1 được
+  10/10 pass; không nới timeout, skip test hoặc sửa guard để che lỗi.
+- Fixture rendered đầu thiếu app/backend/server.js cho cross-validator; sửa fixture tạm
+  đủ source rồi rendered contracts/schemas pass. Không bỏ kiểm tra instrumentation.
+
+## Chưa chạy — cần operator/Minh/Hiếu
+
+- AWS plan/state ownership, effective IAM/SCP/boundaries, live OIDC assume-role và EKS
+  access: NOT RUN. Mock/local policy evaluation không thay cho effective cloud quyền.
+- GitHub Settings/rulesets/approvals/main restrictions, Actions jobs, ECR build/push và
+  writer token thật: NOT RUN. Không thêm Environment/Variable/secret Monitoring mới.
+- Add-ons/RBAC thật, Monitoring server dry-run/apply, Service proxy authorization và
+  API-server-to-Pod connectivity, scrape targets/Grafana dashboard import: NOT RUN.
+- V1/V2 trên EKS, full bootstrap → release → deploy-existing, measured Canary weights,
+  AnalysisRun/auto-abort, frontend promote/rollback và cleanup: NOT RUN.
+- Giải quyết TCP443 thật, đổi API CIDRs/SG hoặc nâng version: NOT RUN. Giữ đề xuất/decision
+  của owner ở RUNBOOK, bao gồm phí EKS 1.34 extended support và ingress retirement.
+
+## Rà soát bảo mật trước merge — bằng chứng lịch sử
+
+Final review Dev/OIDC trước lần tích hợp này đã dùng Gitleaks 8.30.1 (official checksum,
+redact 100%) trên all refs/reflog, local Git objects kể cả unreachable và source working
+tree. Phạm vi lúc đó: 14 commits/metadata objects, 375 blobs (374 text/1 binary), 331 text
+files. Không thấy AWS/GitHub credential theo detector trong phạm vi đã quét; generic-key
+findings đều là SHA256 snapshot, không in secrets và không thêm broad allowlist.
+Đây là số liệu của review trước merge, không tuyên bố đã quét lại toàn bộ history sau merge.
+
+Sensitive-default review phát hiện default Grafana yếu còn trong lịch sử public. Source
+dev mới đã bỏ default; README Monitoring đã cập nhật, không lặp giá trị. Nếu từng dùng
+trên hệ thống thật, operator cần rotation; không tự reset hoặc rewrite history. Scan
+không chứng minh mọi encoded/custom secret đều được nhận diện, không xem credential
+stores/GitHub logs/forks hoặc thử credentials thật. Audit gốc được bảo toàn.
+
+## Kết luận
+
+Các kiểm tra Terraform/CI/CD/Monitoring hiện tại pass, source integration đủ để review
+và commit có chọn lọc với known frontend Jest failure được ghi rõ. Không kết luận toàn
+bộ regression đều pass hoặc E2E VERIFIED. Các sửa bổ sung còn uncommitted, merge commit
+chỉ ở feature local. RUNBOOK/PROGRESS liệt kê đầy đủ operational blockers trước deploy.

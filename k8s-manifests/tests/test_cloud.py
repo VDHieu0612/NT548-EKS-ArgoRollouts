@@ -1,6 +1,5 @@
 import copy
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud
 from common import documents
 from render import render
+from github_fixture import isolate_github
 
 
 def cfg():
@@ -51,9 +51,7 @@ class RenderTests(unittest.TestCase):
 
 class CloudGuardTests(unittest.TestCase):
     def setUp(self):
-        self.ref = patch.dict(os.environ, {"GITHUB_REF": ""})
-        self.ref.start()
-        self.addCleanup(self.ref.stop)
+        isolate_github(self)
 
     def test_ecr_existing_tag_blocks_docker_and_push(self):
         with patch.object(cloud, "aws_identity"), patch.object(cloud, "run"), patch.object(cloud.subprocess, "run") as command:

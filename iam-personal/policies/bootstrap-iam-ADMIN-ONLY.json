@@ -2,29 +2,30 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "CreateOnlyFeatureRoles",
+      "Sid": "CreateOnlyDevRoles",
       "Effect": "Allow",
       "Action": [
         "iam:CreateRole",
         "iam:TagRole"
       ],
       "Resource": [
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-cluster-role",
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-node-role",
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-actions"
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-cluster-role",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-node-role",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-publisher",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-deployer"
       ],
       "Condition": {
         "StringEquals": {
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
     },
     {
-      "Sid": "MaintainOnlyFeatureRoles",
+      "Sid": "MaintainOnlyDevRoles",
       "Effect": "Allow",
       "Action": [
         "iam:GetRole",
@@ -40,9 +41,10 @@
         "iam:UntagRole"
       ],
       "Resource": [
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-cluster-role",
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-node-role",
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-actions"
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-cluster-role",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-node-role",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-publisher",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-deployer"
       ]
     },
     {
@@ -52,7 +54,7 @@
         "iam:AttachRolePolicy",
         "iam:DetachRolePolicy"
       ],
-      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-cluster-role",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-cluster-role",
       "Condition": {
         "StringEquals": {
           "iam:PolicyARN": [
@@ -69,7 +71,7 @@
         "iam:AttachRolePolicy",
         "iam:DetachRolePolicy"
       ],
-      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-node-role",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-node-role",
       "Condition": {
         "StringEquals": {
           "iam:PolicyARN": [
@@ -87,15 +89,72 @@
         "iam:AttachRolePolicy",
         "iam:DetachRolePolicy"
       ],
-      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-actions",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-publisher",
       "Condition": {
         "StringEquals": {
           "iam:PolicyARN": [
-            "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-publisher",
-            "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-deployer"
+            "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-publisher"
           ]
         }
       }
+    },
+    {
+      "Sid": "ApprovedAttachments3",
+      "Effect": "Allow",
+      "Action": [
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-deployer",
+      "Condition": {
+        "StringEquals": {
+          "iam:PolicyARN": [
+            "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-deployer"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "SetCiBoundary0",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PutRolePermissionsBoundary"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-publisher",
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-publisher"
+        }
+      }
+    },
+    {
+      "Sid": "RemoveCiBoundary0",
+      "Effect": "Allow",
+      "Action": [
+        "iam:DeleteRolePermissionsBoundary"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-publisher"
+    },
+    {
+      "Sid": "SetCiBoundary1",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PutRolePermissionsBoundary"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-deployer",
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-deployer"
+        }
+      }
+    },
+    {
+      "Sid": "RemoveCiBoundary1",
+      "Effect": "Allow",
+      "Action": [
+        "iam:DeleteRolePermissionsBoundary"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-deployer"
     },
     {
       "Sid": "CreateOnlyCiPolicies",
@@ -105,15 +164,15 @@
         "iam:TagPolicy"
       ],
       "Resource": [
-        "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-publisher",
-        "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-deployer"
+        "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-publisher",
+        "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-deployer"
       ],
       "Condition": {
         "StringEquals": {
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -134,8 +193,8 @@
         "iam:UntagPolicy"
       ],
       "Resource": [
-        "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-publisher",
-        "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-deployer"
+        "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-publisher",
+        "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-deployer"
       ]
     },
     {
@@ -189,6 +248,22 @@
           "iam:AWSServiceName": "elasticloadbalancing.amazonaws.com"
         }
       }
+    },
+    {
+      "Sid": "ManageGitHubOidcProvider",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateOpenIDConnectProvider",
+        "iam:GetOpenIDConnectProvider",
+        "iam:DeleteOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider",
+        "iam:UntagOpenIDConnectProvider",
+        "iam:ListOpenIDConnectProviderTags",
+        "iam:AddClientIDToOpenIDConnectProvider",
+        "iam:RemoveClientIDFromOpenIDConnectProvider",
+        "iam:UpdateOpenIDConnectProviderThumbprint"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"
     }
   ]
 }

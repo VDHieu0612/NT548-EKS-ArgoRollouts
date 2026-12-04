@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import git_writer
+from github_fixture import isolate_github
 
 
 class WriterTests(unittest.TestCase):
@@ -20,6 +21,7 @@ class WriterTests(unittest.TestCase):
         return self.git(repo, "rev-parse", "HEAD")
 
     def setUp(self):
+        isolate_github(self)
         self.temp = tempfile.TemporaryDirectory(prefix="nt548-writer-")
         self.base = Path(self.temp.name)
         self.repo = self.base / "source"
@@ -106,21 +108,13 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(len(pushes), 1)
         self.assertNotIn("--force", pushes[0])
 
-    def test_feature_writer_updates_only_feature_ref_and_lab_repository(self):
-        branch = "feat/eks-argo-rollouts-cicd"
-        main_before = self.git(self.remote, "rev-parse", "main")
-        self.git(self.peer, "switch", "-c", branch)
-        for name in ("backend-canary", "frontend-bluegreen"):
-            path = self.peer / f"k8s-manifests/rollouts/{name}.yaml"
-            path.write_text(path.read_text().replace("/nt548/", "/nt548-rollouts-lab/"))
-        self.commit(self.peer)
-        self.git(self.peer, "push", "origin", branch)
-        image = self.image("backend", self.sha).replace("/nt548/", "/nt548-rollouts-lab/")
-        git_writer.write_manifest("backend", self.sha, image, repo=self.repo, branch=branch)
-        self.assertEqual(self.git(self.remote, "rev-parse", "main"), main_before)
-        self.assertIn(image, self.git(self.remote, "show", f"{branch}:k8s-manifests/rollouts/backend-canary.yaml"))
+    def test_feature_writer_is_rejected_before_fetch_or_push(self):
+        with patch.object(git_writer, "run") as command:
+            with self.assertRaises(ValueError):
+                git_writer.write_manifest("backend", self.sha, self.image("backend", self.sha), repo=self.repo, branch="feature/demo")
+            command.assert_not_called()
 
-    def test_feature_writer_refuses_main_repository_images(self):
+    def test_feature_writer_cannot_mutate_either_branch(self):
         branch = "feat/eks-argo-rollouts-cicd"
         self.git(self.peer, "switch", "-c", branch)
         self.git(self.peer, "push", "origin", branch)

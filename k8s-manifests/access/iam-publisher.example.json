@@ -4,12 +4,33 @@
     {
       "Effect": "Allow",
       "Action": "ecr:GetAuthorizationToken",
-      "Resource": "*"
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
     },
     {
       "Effect": "Allow",
-      "Action": ["ecr:DescribeRepositories", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"],
-      "Resource": ["arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend", "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"]
+      "Action": [
+        "ecr:DescribeRepositories",
+        "ecr:DescribeImages",
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:PutImage"
+      ],
+      "Resource": [
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
     }
   ]
 }

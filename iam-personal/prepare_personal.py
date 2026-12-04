@@ -19,18 +19,17 @@ def main():
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--account-id", required=True)
     parser.add_argument("--api-cidr", action="append", required=True)
-    parser.add_argument("--ci-principal-arn", help="Optional external CI role; must match the reviewed policy scope.")
-    parser.add_argument("--attach-existing-ci-policies", action="store_true")
+    parser.add_argument("--provisioner-arn", required=True)
+    parser.add_argument("--existing-github-oidc-provider-arn")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]{12}", args.account_id):
         parser.error("Account ID must contain exactly 12 digits")
     for cidr in args.api_cidr:
         ipaddress.IPv4Network(cidr)
-    expected_ci = f"arn:aws:iam::{args.account_id}:role/nt548-rollouts-lab-actions"
-    if args.ci_principal_arn is not None and args.ci_principal_arn != expected_ci:
-        parser.error("This policy set is restricted to the exact nt548-rollouts-lab-actions role")
-    if args.attach_existing_ci_policies and args.ci_principal_arn is None:
-        parser.error("--attach-existing-ci-policies requires --ci-principal-arn")
+    if not re.fullmatch(rf"arn:aws:iam::{args.account_id}:(role|user)/.+", args.provisioner_arn):
+        parser.error("Provisioner must be an IAM principal in the selected account")
+    if args.existing_github_oidc_provider_arn and args.existing_github_oidc_provider_arn != f"arn:aws:iam::{args.account_id}:oidc-provider/token.actions.githubusercontent.com":
+        parser.error("Existing OIDC provider must be GitHub in the selected account")
     dest = args.destination.expanduser().resolve()
     if dest.is_relative_to(SOURCE.resolve()) or SOURCE.resolve().is_relative_to(dest):
         parser.error("Choose a new isolated directory outside the source repository")
@@ -52,11 +51,11 @@ def main():
     inputs.mkdir(exist_ok=True)
     (inputs / "personal.tfvars.json").write_text(json.dumps({
         "aws_account_id": args.account_id,
-        "provisioner_principal_arn": f"arn:aws:iam::{args.account_id}:user/nt548-provisioner",
-        "ci_principal_arn": args.ci_principal_arn,
-        "attach_existing_ci_policies": args.attach_existing_ci_policies,
+        "provisioner_principal_arn": args.provisioner_arn,
+        "existing_github_oidc_provider_arn": args.existing_github_oidc_provider_arn,
         "public_access_cidrs": args.api_cidr,
     }, indent=2) + "\n", encoding="utf-8")
+    (inputs / "addons.tfvars.json").write_text(json.dumps({"aws_account_id": args.account_id}, indent=2) + "\n", encoding="utf-8")
     (dest / "source-sha256.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {len(paths)} byte-identical source/template files in {dest}")
     print("External input: inputs/personal.tfvars.json. No AWS/Terraform operation was run.")

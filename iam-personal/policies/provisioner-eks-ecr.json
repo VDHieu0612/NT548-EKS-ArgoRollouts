@@ -15,11 +15,11 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform",
-          "aws:RequestTag/Name": "nt548-rollouts-lab-eks-cluster",
+          "aws:RequestTag/Name": "nt548-dev-eks-cluster",
           "eks:authenticationMode": "API_AND_CONFIG_MAP"
         }
       }
@@ -30,18 +30,18 @@
       "Action": [
         "eks:CreateNodegroup"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     },
@@ -53,13 +53,13 @@
         "eks:UpdateClusterConfig",
         "eks:DeleteCluster"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     },
@@ -71,13 +71,13 @@
         "eks:UpdateNodegroupConfig",
         "eks:DeleteNodegroup"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-rollouts-lab-cluster/nt548-rollouts-lab-node-group/*",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-dev-cluster/nt548-dev-node-group/*",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     },
@@ -88,16 +88,16 @@
         "eks:TagResource"
       ],
       "Resource": [
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-rollouts-lab-cluster/nt548-rollouts-lab-node-group/*"
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-dev-cluster/nt548-dev-node-group/*"
       ],
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -110,8 +110,8 @@
         "eks:UntagResource"
       ],
       "Resource": [
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-rollouts-lab-cluster/nt548-rollouts-lab-node-group/*"
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-dev-cluster/nt548-dev-node-group/*"
       ],
       "Condition": {
         "ForAllValues:StringNotEquals": {
@@ -126,8 +126,8 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     },
@@ -137,7 +137,7 @@
       "Action": [
         "iam:PassRole"
       ],
-      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-cluster-role",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-cluster-role",
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "eks.amazonaws.com"
@@ -150,7 +150,7 @@
       "Action": [
         "iam:PassRole"
       ],
-      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-node-role",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-node-role",
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "eks.amazonaws.com"
@@ -165,16 +165,16 @@
         "ecr:TagResource"
       ],
       "Resource": [
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
       ],
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -190,15 +190,15 @@
         "ecr:DeleteRepository"
       ],
       "Resource": [
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
       ],
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     },
@@ -210,8 +210,8 @@
         "ecr:UntagResource"
       ],
       "Resource": [
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
       ],
       "Condition": {
         "ForAllValues:StringNotEquals": {
@@ -226,8 +226,8 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:ResourceTag/Project": "nt548",
-          "aws:ResourceTag/Environment": "feature-lab",
-          "aws:ResourceTag/IsolationScope": "nt548-rollouts-lab"
+          "aws:ResourceTag/Environment": "dev",
+          "aws:ResourceTag/IsolationScope": "nt548-dev"
         }
       }
     }

@@ -33,6 +33,14 @@ rules:
   - apiGroups: [argoproj.io]
     resources: [analysisruns]
     verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [analysistemplates]
+    resourceNames: [success-rate]
+    verbs: [get]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors]
+    resourceNames: [backend]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -104,6 +112,32 @@ subjects:
 roleRef:
   kind: Role
   name: nt548-controller-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+# Read-only Prometheus HTTP API via Kubernetes Service proxy, not a public endpoint.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nt548-monitoring-preflight-reader
+  namespace: monitoring
+rules:
+  - apiGroups: ['']
+    resources: [services/proxy]
+    resourceNames: ['http:prometheus-kube-prometheus-prometheus:9090']
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nt548-monitoring-preflight-reader
+  namespace: monitoring
+subjects:
+  - kind: Group
+    name: nt548-deployer
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: nt548-monitoring-preflight-reader
   apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: rbac.authorization.k8s.io/v1

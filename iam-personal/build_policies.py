@@ -7,10 +7,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ACCOUNT = "ACCOUNT_ID"
 REGION = "us-east-1"
-STACK = "nt548-rollouts-lab"
+STACK = "nt548-dev"
 TAGS = {
-    "Project": "nt548", "Environment": "feature-lab",
-    "IsolationScope": STACK, "DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+    "Project": "nt548", "Environment": "dev",
+    "IsolationScope": STACK, "DeploymentBranch": "main",
     "ManagedBy": "Terraform",
 }
 REGIONAL = {"aws:RequestedRegion": REGION}
@@ -19,15 +19,18 @@ CLUSTER = f"arn:aws:eks:{REGION}:{ACCOUNT}:cluster/{STACK}-cluster"
 NODEGROUP = f"arn:aws:eks:{REGION}:{ACCOUNT}:nodegroup/{STACK}-cluster/{STACK}-node-group/*"
 CLUSTER_ROLE = f"arn:aws:iam::{ACCOUNT}:role/{STACK}-eks-cluster-role"
 NODE_ROLE = f"arn:aws:iam::{ACCOUNT}:role/{STACK}-eks-node-role"
-CI_ROLE = f"arn:aws:iam::{ACCOUNT}:role/{STACK}-actions"
-ROLES = [CLUSTER_ROLE, NODE_ROLE, CI_ROLE]
+CI_ROLE = f"arn:aws:iam::{ACCOUNT}:role/{STACK}-deployer"
+PUBLISHER_ROLE = f"arn:aws:iam::{ACCOUNT}:role/{STACK}-publisher"
+OIDC_PROVIDER = f"arn:aws:iam::{ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+ROLES = [CLUSTER_ROLE, NODE_ROLE, PUBLISHER_ROLE, CI_ROLE]
 CI_POLICIES = [f"arn:aws:iam::{ACCOUNT}:policy/{STACK}-{p}" for p in ("publisher", "deployer")]
-REPOS = [f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/{STACK}/{p}" for p in ("backend", "frontend")]
+REPOS = [f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/nt548/{p}" for p in ("backend", "frontend")]
 AWS_POLICIES = "arn:aws:iam::aws:policy/"
 ATTACHMENTS = [
     (CLUSTER_ROLE, [AWS_POLICIES + p for p in ("AmazonEKSClusterPolicy", "AmazonEKSVPCResourceController")]),
     (NODE_ROLE, [AWS_POLICIES + p for p in ("AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly")]),
-    (CI_ROLE, CI_POLICIES),
+    (PUBLISHER_ROLE, [CI_POLICIES[0]]),
+    (CI_ROLE, [CI_POLICIES[1]]),
 ]
 
 
@@ -74,7 +77,7 @@ def build():
     network.append(statement("ExistingNetworkParents",
         ["ec2:CreateSubnet", "ec2:CreateRouteTable", "ec2:CreateNatGateway"],
         [ec2("vpc"), ec2("subnet"), ec2("elastic-ip")], {**REGIONAL, **tagged()}))
-    network.append(statement("OperateFeatureNetwork", ["ec2:" + a for a in [
+    network.append(statement("OperateDevNetwork", ["ec2:" + a for a in [
         "ModifyVpcAttribute", "ModifySubnetAttribute", "DescribeVpcAttribute",
         "AttachInternetGateway", "DetachInternetGateway", "AssociateRouteTable",
         "DisassociateRouteTable", "ReplaceRouteTableAssociation", "CreateRoute",
@@ -84,8 +87,8 @@ def build():
     network.append(statement("TagsAtCreation", ["ec2:CreateTags"], resources,
         {**REGIONAL, **requested(), "ec2:CreateAction": list(create)},
         {"StringLike": {"aws:RequestTag/Name": STACK + "-*"}}))
-    # Do not let the provisioner mark other resources as feature-owned.
-    network.append(statement("MutableFeatureTags", ["ec2:CreateTags", "ec2:DeleteTags"], resources,
+    # Do not let the provisioner mark other resources as dev-owned.
+    network.append(statement("MutableDevTags", ["ec2:CreateTags", "ec2:DeleteTags"], resources,
         {**REGIONAL, **tagged()}, {"ForAllValues:StringNotEquals": {"aws:TagKeys": list(TAGS)}}))
     policies["provisioner-network"] = document(network)
 
@@ -94,13 +97,14 @@ def build():
         "DescribeNatGateways", "DescribeAddresses", "DescribeAddressesAttribute",
         "DescribeNetworkInterfaces", "DescribeSecurityGroups", "DescribeTags",
     ]], "*", REGIONAL)]
-    read.append(statement("RefreshFeatureRoles", ["iam:" + a for a in [
+    read.append(statement("RefreshDevRoles", ["iam:" + a for a in [
         "GetRole", "ListRolePolicies", "GetRolePolicy", "ListAttachedRolePolicies", "ListRoleTags",
     ]], ROLES))
-    read.append(statement("RefreshFeaturePolicies", ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:ListPolicyTags"], CI_POLICIES))
+    read.append(statement("RefreshDevPolicies", ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:ListPolicyTags"], CI_POLICIES))
+    read.append(statement("ReadGitHubOidcProvider", ["iam:GetOpenIDConnectProvider", "iam:ListOpenIDConnectProviderTags"], OIDC_PROVIDER))
     entry_prefix = f"arn:aws:eks:{REGION}:{ACCOUNT}:access-entry/{STACK}-cluster"
     entries = [entry_prefix + f"/user/{ACCOUNT}/nt548-provisioner/*",
-               entry_prefix + f"/role/{ACCOUNT}/{STACK}-actions/*"]
+               entry_prefix + f"/role/{ACCOUNT}/{STACK}-deployer/*"]
     read.append(statement("ReadCluster", ["eks:DescribeCluster", "eks:DescribeUpdate", "eks:ListTagsForResource", "eks:ListAccessEntries"], CLUSTER, REGIONAL))
     read.append(statement("ReadNodegroup", ["eks:DescribeNodegroup", "eks:DescribeUpdate", "eks:ListTagsForResource"], NODEGROUP, REGIONAL))
     read.append(statement("ReadAccessEntries", ["eks:DescribeAccessEntry", "eks:ListAssociatedAccessPolicies"], entries, REGIONAL))
@@ -138,14 +142,17 @@ def build():
                   condition={"StringNotEqualsIfExists": {"iam:PassedToService": "eks.amazonaws.com"}}, effect="Deny"),
     ])
 
-    bootstrap = [statement("CreateOnlyFeatureRoles", ["iam:CreateRole", "iam:TagRole"], ROLES, requested())]
-    bootstrap.append(statement("MaintainOnlyFeatureRoles", ["iam:" + a for a in [
+    bootstrap = [statement("CreateOnlyDevRoles", ["iam:CreateRole", "iam:TagRole"], ROLES, requested())]
+    bootstrap.append(statement("MaintainOnlyDevRoles", ["iam:" + a for a in [
         "GetRole", "UpdateRole", "UpdateRoleDescription", "UpdateAssumeRolePolicy", "DeleteRole",
         "ListRolePolicies", "GetRolePolicy", "ListAttachedRolePolicies", "ListInstanceProfilesForRole",
         "ListRoleTags", "UntagRole",
     ]], ROLES))
     for i, (role, attachments) in enumerate(ATTACHMENTS):
         bootstrap.append(statement("ApprovedAttachments" + str(i), ["iam:AttachRolePolicy", "iam:DetachRolePolicy"], role, {"iam:PolicyARN": attachments}))
+    for i, role in enumerate([PUBLISHER_ROLE, CI_ROLE]):
+        bootstrap.append(statement("SetCiBoundary" + str(i), ["iam:PutRolePermissionsBoundary"], role, {"iam:PermissionsBoundary": CI_POLICIES[i]}))
+        bootstrap.append(statement("RemoveCiBoundary" + str(i), ["iam:DeleteRolePermissionsBoundary"], role))
     bootstrap.append(statement("CreateOnlyCiPolicies", ["iam:CreatePolicy", "iam:TagPolicy"], CI_POLICIES, requested()))
     bootstrap.append(statement("MaintainOnlyCiPolicies", ["iam:" + a for a in [
         "GetPolicy", "GetPolicyVersion", "ListPolicyVersions", "ListPolicyTags", "ListEntitiesForPolicy",
@@ -157,6 +164,7 @@ def build():
                       ("elasticloadbalancing.amazonaws.com", "AWSServiceRoleForElasticLoadBalancing")]:
         bootstrap.append(statement("FirstUse" + name, ["iam:CreateServiceLinkedRole"],
             f"arn:aws:iam::{ACCOUNT}:role/aws-service-role/{svc}/{name}", {"iam:AWSServiceName": svc}))
+    bootstrap.append(statement("ManageGitHubOidcProvider", ["iam:CreateOpenIDConnectProvider", "iam:GetOpenIDConnectProvider", "iam:DeleteOpenIDConnectProvider", "iam:TagOpenIDConnectProvider", "iam:UntagOpenIDConnectProvider", "iam:ListOpenIDConnectProviderTags", "iam:AddClientIDToOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint"], OIDC_PROVIDER))
     policies["bootstrap-iam-ADMIN-ONLY"] = document(bootstrap)
 
     access = []
@@ -177,24 +185,21 @@ def build():
     # cleanup is a separate, explicitly destructive administrator operation.
     policies["cleanup-ecr-images-ADMIN-ONLY"] = document([
         statement("InspectImagesForCleanup", ["ecr:DescribeImages", "ecr:ListImages"], REPOS, {**REGIONAL, **tagged()}),
-        statement("DeleteOnlyFeatureImages", ["ecr:BatchDeleteImage"], REPOS, {**REGIONAL, **tagged()}),
+        statement("DeleteOnlyDevImages", ["ecr:BatchDeleteImage"], REPOS, {**REGIONAL, **tagged()}),
     ])
 
     # Preserve the permissions in the current CI templates, adding region limits.
     access_dir = HERE.parent / "k8s-manifests/access"
     for name in ["publisher", "deployer"]:
         raw = (access_dir / f"iam-{name}.example.json").read_text(encoding="utf-8")
-        raw = raw.replace("CLUSTER_NAME", STACK + "-cluster").replace(":repository/nt548/", f":repository/{STACK}/")
+        raw = raw.replace("CLUSTER_NAME", STACK + "-cluster")
         policy = json.loads(raw)
         for s in policy["Statement"]:
             s["Condition"] = {"StringEquals": REGIONAL}
         policies["ci-" + name] = policy
-    policies["ci-role-boundary"] = document([
-        *policies["ci-publisher"]["Statement"], *policies["ci-deployer"]["Statement"],
-    ])
-    policies["ci-credential-issuer"] = document([
-        statement("AssumeOnlyFeatureCi", ["sts:AssumeRole"], CI_ROLE),
-    ])
+    # Optional review documents, one boundary per role; never union their rights.
+    for name in ("publisher", "deployer"):
+        policies[f"ci-{name}-boundary"] = policies[f"ci-{name}"]
     return policies
 
 

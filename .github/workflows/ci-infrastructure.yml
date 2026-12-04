@@ -1,0 +1,59 @@
+name: Infrastructure CI
+
+"on":
+  push:
+    paths: &paths
+      - '.gitignore'
+      - 'terraform/**'
+      - 'iam-personal/**'
+      - '.github/workflows/**'
+      - 'k8s-manifests/scripts/**'
+      - 'k8s-manifests/tests/**'
+      - 'k8s-manifests/base/**'
+      - 'k8s-manifests/services/**'
+      - 'k8s-manifests/rollouts/**'
+      - 'k8s-manifests/access/**'
+      - 'monitoring/**'
+      - 'app/backend/server.js'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: 1.17.1
+          terraform_wrapper: false
+      - name: Prepare validators
+        run: |
+          python3 -m venv "$RUNNER_TEMP/validation"
+          "$RUNNER_TEMP/validation/bin/pip" install -r k8s-manifests/tests/requirements.txt
+      - name: Validate source-only Terraform copy and run mocked plans
+        run: '"$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/check_terraform.py'
+      - name: Validate contracts and offline IAM authorization
+        run: |
+          "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/validate.py
+          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s k8s-manifests/tests -p 'test_*.py' -v
+          "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/scripts/install_tools.py --directory "$RUNNER_TEMP/nt548-tools"
+          "$RUNNER_TEMP/nt548-tools/actionlint" .github/workflows/*.yml
+          "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/schema_check.py --kubeconform "$RUNNER_TEMP/nt548-tools/kubeconform"
+      - name: Monitoring contracts, schemas and regression
+        run: |
+          "$RUNNER_TEMP/validation/bin/python" -B monitoring/tests/validate_monitoring.py --schemas --cache "$RUNNER_TEMP/monitoring-crds"
+          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s monitoring/tests -p 'test_*.py' -v
+      - name: PromQL semantics and bounded local k6 smoke
+        run: |
+          docker pull quay.io/prometheus/prometheus:v2.53.1
+          docker pull grafana/k6:0.54.0
+          "$RUNNER_TEMP/validation/bin/python" -B monitoring/tests/promql_test.py
+          "$RUNNER_TEMP/validation/bin/python" -B monitoring/tests/k6_smoke_test.py

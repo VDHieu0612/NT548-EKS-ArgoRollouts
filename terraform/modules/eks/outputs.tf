@@ -22,3 +22,13 @@ output "node_group_arn" {
   description = "ARN của Node Group"
   value       = aws_eks_node_group.main.arn
 }
+
+output "access_entry_groups" {
+  description = "Review the Kubernetes groups granted through explicit EKS access entries."
+  value       = { for name, entry in aws_eks_access_entry.principals : name => entry.kubernetes_groups }
+}
+
+output "administrator_principals" {
+  description = "Only principals with an associated EKS cluster-admin access policy."
+  value       = keys(aws_eks_access_policy_association.administrators)
+}
