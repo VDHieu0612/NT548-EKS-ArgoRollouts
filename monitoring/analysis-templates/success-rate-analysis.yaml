@@ -1,0 +1,40 @@
+# Success-rate gate for the backend canary (Argo Rollouts v1.7.2).
+#
+# The Rollout passes service-name: backend-canary. While a canary runs, that Service selects
+# only canary Pods, so stable traffic cannot hide canary errors.
+#
+# success rate = non-5xx requests / all requests over 2m (health probes on /health excluded).
+#   - No traffic yet (division by zero)   -> 1 via "or on() vector(1)": no false rollback.
+#   - Traffic stopped (0/0 = NaN)         -> ">= 0" drops NaN, then also 1.
+#   - Only 5xx responses (no non-5xx yet) -> numerator "or on() vector(0)" gives 0, not 1.
+# Measured every minute; a second measurement below 0.95 fails the AnalysisRun and the
+# Rollout aborts back to stable. No "count": meant for background analysis
+# (strategy.canary.analysis), so it keeps measuring through the manual pause steps.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+  namespace: app
+  labels:
+    app: backend
+spec:
+  args:
+    - name: service-name
+  metrics:
+    - name: success-rate
+      interval: 1m
+      failureLimit: 1
+      successCondition: result[0] >= 0.95
+      provider:
+        prometheus:
+          address: http://prometheus-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            (
+              (
+                sum(rate(http_requests_total{namespace="app", service="{{args.service-name}}", route!="/health", status!~"5.."}[2m]))
+                or on() vector(0)
+              )
+              /
+              sum(rate(http_requests_total{namespace="app", service="{{args.service-name}}", route!="/health"}[2m]))
+            ) >= 0
+            or on() vector(1)
