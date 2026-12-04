@@ -1,55 +1,89 @@
-# Tiến độ — feature branch, chưa cần merge main
+# Tiến độ và công việc còn lại
 
-Cập nhật 29/11/2026. Đã làm trên feat/eks-argo-rollouts-cicd hiện tại, không tạo thêm
-nhánh dự án. **Cấu hình local sẵn sàng review; ứng dụng cloud chưa E2E VERIFIED.**
+Cập nhật 04/12/2026. Cấu hình local đã chuyển sang dev chung, main-only AWS và OIDC.
+Không push/merge/trigger Actions hoặc thay đổi AWS/GitHub Settings trong phiên này.
 
-## Đã hoàn thành
+## Đã hoàn thành local
 
-| Phần | Kết quả |
-|---|---|
-| Terraform compatibility | ingress-nginx 4.15.1 cho 1.34, dev change tách review |
-| Feature isolation | Hai roots/states, VPC/EKS/ECR prefix/tags riêng |
-| IAM/EKS auth | Dedicated CI role hoặc existing opt-in; explicit provisioner admin, CI scoped group |
-| Namespace/RBAC | Terraform add-ons quản lý, CI không tự cấp quyền |
-| ECR rollback | Feature immutable, giữ SHA tags, chỉ untagged 7 ngày |
-| Branch CI/CD | Main + feature; ref xuyên suốt; feature writer không ghi main |
-| Cloud safety | Feature Environments/flags riêng; account/cluster/prefix/tag guards |
-| Dispatch workaround | Push control file/helper, không đổi default hoặc merge main |
-| Handoff | Từ account trống → core → add-ons → GitHub settings → V1 → kiểm thử/evidence |
+- Tích hợp Core/Add-ons từ feature vào dev, giữ CIDR/ECR names, locks và các guards.
+- Tách publisher/deployer OIDC roles, policies và boundaries; chỉ deployer có EKS RBAC.
+- Chỉ hai Environments dev-publish/dev-deploy, không AWS secrets/FEATURE_* gates.
+- Feature/PR chạy CI; guards main/ref/event/account/cluster và writer concurrency giữ lại.
+- Giữ bootstrap/release/deploy-existing, tách manifest gate để hỗ trợ required-PR main.
+- Cập nhật IAM helpers/policies, regression tests, Terraform mock tests và infra CI.
+- Cập nhật README/runbook/settings/state risks; giữ nguyên source app và audit có sẵn.
 
-Quality gates/manual promotion giữ nguyên. App/Dockerfile/monitoring không đổi, không
-Argo CD/controller trùng hoặc AnalysisTemplate giả. [IMPLEMENTATION.md](IMPLEMENTATION.md)
-chi tiết thiết kế, [TERRAFORM_PROPOSAL.md](TERRAFORM_PROPOSAL.md) chia nhóm Terraform,
-[RUNBOOK.md](RUNBOOK.md) hướng dẫn thao tác và danh sách Secrets/Variables/Environments.
+Kết quả thực tế: [TEST_REPORT](TEST_REPORT.md). Danh sách file/nhóm thay đổi:
+[IMPLEMENTATION](IMPLEMENTATION.md). Không tuyên bố ứng dụng đã E2E VERIFIED trên AWS.
 
-## Kiểm tra
+## Chủ repo/operator cần thực hiện
 
-- Terraform fmt/check, validate ba roots core/add-ons/dev: PASS, scratch/backend disabled.
-- Không copy/read state hoặc dùng shared backend; providers có signatures/lockfiles.
-- Workflow lint, 11 objects/cross-references và branch-aware contracts: PASS.
-- Full regression 55 tests: PASS. Sau chỉnh Environment vars về step scope, 6 contract
-  tests và lint/validator pass; không lặp Docker hoặc integration tests ngoài scope.
-- Feature render fixture: 9 Kubernetes objects + 2 Rollouts CRD v1.7.2 pass schema.
-- AWS plan/apply, Actions execution, ECR/EKS/traffic/rollback thật: NOT RUN.
+1. Review/merge thay đổi vào main theo chính sách repo; phiên này không commit/push.
+2. Chốt account, provisioner/admin, state có thẩm quyền và mạng/CIDRs runner. Nếu state
+   hoặc resources cũ còn tồn tại, quyết định migration/retention/cleanup riêng trước apply.
+3. Xác nhận OIDC provider account-wide đã tồn tại hay cần tạo; dùng input existing ARN
+   nếu có. Review IAM trust, role boundaries, budget/quota/capacity và Core plan.
+4. Admin apply Core; provisioner quản trị Kubernetes plan/apply Add-ons với password
+   Grafana do operator cung cấp an toàn. Kiểm tra controllers/nodes/LB/namespace/RBAC.
+5. Hiếu tạo đúng hai Environments, exact main branch rules/reviewers và Variables theo
+   bảng trong [RUNBOOK mục 5](RUNBOOK.md#5-danh-sách-github-settings-gửi-hiếu). Không AWS keys.
+6. Review Branch Protection/rulesets và quyền GITHUB_TOKEN. Nếu required PR ngăn bot push,
+   giữ MANIFEST_PUSH_ENABLED=false, publish → PR review manifests → deploy-existing.
+7. Bật publish/bootstrap hai images rồi CD/deploy-existing khi đủ prerequisites. Kiểm
+   chứng OIDC tách quyền, PR/feature denied và preflight/server dry-run/apply/smoke thật.
+8. Demo V2, đo Canary traffic và Blue-Green active/preview/promote/abort/rollback. Tích
+   hợp Monitoring đã có trên origin/main trước khi tuyên bố automatic analysis/abort.
+9. Tắt gates, duyệt cleanup app → Add-ons/LB → Core, xử lý ECR images theo retention đã
+   thống nhất. Đối chiếu lại outputs/Settings và bootstrap sau mỗi lần recreate.
 
-## Tiếp theo
+Những việc trên cần quyền hoặc quyết định vận hành thật; không chặn các thay đổi local
+đã hoàn tất và không được thay bằng kết quả mock/simulation.
 
-1. Chọn account test/provisioner IAM ARN, quyền tạo IAM/EKS/VPC, CIDRs runner/budget.
-2. Dùng prepare_lab.py tạo input; review core plan rồi phê duyệt apply.
-3. Provisioner plan/apply add-ons; xác minh controllers/LB/namespace/RBAC.
-4. Admin tạo ba feature Environments/reviewers/exact branch, variables từ outputs,
-   Secrets tạm của CI role. Helper refresh_feature_secrets có preview, --apply cần duyệt.
-5. Duyệt commit/push code trên branch hiện tại, không Markdown theo yêu cầu trước;
-   initial checks không gọi AWS. Không tạo branch khác/merge main.
-6. Bật feature publish/manifest flags, request bootstrap hai components, duyệt hai
-   Environments; kiểm tra lab ECR/Git feature images, main không đổi.
-7. Bật feature CD, request deploy-existing một component, duyệt feature-eks-app;
-   pipeline reconcile cả app, xác minh V1 qua LB/API/Mongo.
-8. Request V2 release, manual Canary/Blue-Green/promote/abort/rollback sau duyệt;
-   thu E01–E15, đợi Minh cho monitoring analysis thật.
-9. Review cleanup lab riêng, không destroy dev/shared state.
+## Checklist tích hợp Monitoring sau khi hoàn tất dev/OIDC
 
-Manual tasks: AWS/gh login và cấp quyền; xác nhận account/ARN/CIDRs/budget; Grafana
-secret; GitHub protection settings; phê duyệt apply/push/publish/deploy/manual rollout;
-chụp evidence thật. Agent đã viết cấu hình/scripts, không yêu cầu tự viết YAML/JSON.
-Mục tiêu ứng dụng đã chạy EKS chưa được tuyên bố đạt vì cloud còn chờ phê duyệt.
+Đã review read-only origin/main tại 8675abe; chưa merge/rebase/pull/stash hoặc đưa các
+file Monitoring vào working tree. Các mục dưới đây là công việc giai đoạn tích hợp,
+không phải blocker cho commit source dev/OIDC độc lập.
+
+- [x] Đối chiếu Core/Add-ons, IAM/OIDC, Environments/Variables, renderer, scripts và tests.
+- [x] Mô phỏng trong bộ nhớ: ghép rule analysis từ main với rule OIDC hiện tại PASS;
+  renderer giữ analysis; ServiceMonitor/AnalysisTemplate/Rollout pass pinned CRD schemas.
+- [ ] Ghép đúng các rules của validate.py: main yêu cầu success-rate/startingStep=1/
+  backend-canary; giữ main-only/OIDC/permissions/concurrency/gates từ working tree.
+  Không overwrite toàn bộ validator từ một phía; hiện chưa áp các thay đổi đó.
+- [ ] Chốt admin/provisioner sở hữu ServiceMonitor + AnalysisTemplate và dashboard.
+  Triển khai sau Add-ons/CRDs, trước khi controller cần AnalysisRun của Canary mới.
+  Pipeline hiện chỉ apply 6 app manifests; không giả định thư mục monitoring tự được apply.
+- [ ] Bổ sung preflight đọc đúng template/ServiceMonitor; nếu cần quyền đọc, chỉ thêm
+  RBAC tối thiểu sau review. Không cấp quyền tạo Monitoring/cluster-admin cho Deployer.
+  Nếu đưa custom resources vào Terraform, phải xử lý việc CRDs cần có khi plan; không
+  cho rằng depends_on Helm đủ giải quyết first-plan schema discovery.
+- [ ] Kiểm tra Prometheus endpoint, Service selectors/port http, target UP và traffic
+  thật. Fallback vector(1) có thể đạt khi không có dữ liệu; không dùng CI xanh thay bằng
+  chứng scrape/analysis. Không tự sửa query/ngưỡng/phần việc của Minh.
+- [ ] Thêm monitoring/** vào CI kiểm tra phù hợp và chạy validator, schema và PromQL
+  tests của Monitoring; giữ path filters chống vòng lặp bot manifest/publish không cần thiết.
+- [ ] Làm rõ deploy Ready/pause khác AnalysisRun Successful: background analysis còn
+  chạy sau khi job kết thúc; backend degraded có thể ảnh hưởng cả frontend deploy vì
+  job reconcile hai components. Không chờ vô hạn Successful ngay ở manual pause.
+- [ ] Kiểm thử bootstrap → V1 → release V2 và deploy-existing; lỗi missing template,
+  metrics unavailable/no traffic, analysis fail, Canary weights, Blue-Green và rollback.
+  Abort không revert Git; giữ guard paused/aborted, xử lý Git desired state có review.
+- [ ] Đối chiếu README/patch Monitoring: main đã gắn analysis, mô tả patch chưa áp dụng
+  là thông tin cũ. Không chạy patch lại. Phối hợp Minh sửa tài liệu/tests của phần đó sau.
+- [ ] Chốt thứ tự cleanup custom Monitoring resources trước Add-ons/CRDs, giữ namespace/
+  RBAC Terraform ownership và không xóa nhầm tài nguyên dùng chung.
+
+## Kết luận final review dev/OIDC
+
+Không còn blocker code local đã biết cho một commit source dev/OIDC độc lập sau các
+checks ở TEST_REPORT.md. Các lỗi thực sự sửa ở lượt final review: ignore patterns cho
+Terraform inputs/env variants/plan files, và diagnostic DNS/TCP443/TLS trước kubectl;
+infra CI kiểm tra ignore rules; deploy jobs tôn trọng workflow cancellation. Không sửa VPC/subnet/API CIDRs, version, Monitoring,
+IAM thực tế hoặc GitHub Settings.
+
+Blockers trước deploy thật: quyết định CIDRs/network runner; phí EKS 1.34 extended
+support từ 02/12/2026; account/state/provider/IAM ownership; GitHub Environment/ruleset
+settings; và cloud acceptance. Nếu password Grafana default cũ từng được dùng, operator
+phải rotation trước công khai/triển khai tiếp. Source mới không xóa lịch sử public cũ.
+Chi tiết networking và bảng Settings cuối: RUNBOOK.md mục 5, 11–12.

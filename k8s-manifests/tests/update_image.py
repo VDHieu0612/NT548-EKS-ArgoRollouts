@@ -38,7 +38,7 @@ def plan_update(repo, component, image, source_sha, allow_bootstrap=False, ecr_p
     repo = Path(repo).resolve()
     if component not in ROLLOUTS or not SHA.fullmatch(source_sha):
         raise ValueError("Expected backend/frontend and a full lowercase source Git SHA.")
-    if ecr_prefix not in ("nt548", "nt548-rollouts-lab"):
+    if ecr_prefix != "nt548":
         raise ValueError("Unknown environment ECR prefix.")
     expected = rf"[0-9]{{12}}\.dkr\.ecr\.us-east-1\.amazonaws\.com/{re.escape(ecr_prefix)}/{component}:{source_sha}"
     if not re.fullmatch(expected, image):
@@ -132,10 +132,10 @@ def main():
     parser.add_argument("--image", required=True)
     parser.add_argument("--write", action="store_true", help="Write locally; default only validates the edit.")
     parser.add_argument("--allow-bootstrap", action="store_true", help="Allow only the exact initial image token after successful publish.")
-    parser.add_argument("--branch", choices=["main", "feat/eks-argo-rollouts-cicd"], required=True)
+    parser.add_argument("--branch", choices=["main"], required=True)
     args = parser.parse_args()
     try:
-        prefix = "nt548" if args.branch == "main" else "nt548-rollouts-lab"
+        prefix = "nt548"
         path, original, updated = plan_update(args.repo, args.component, args.image, args.source_sha, args.allow_bootstrap, prefix)
         if args.write:
             write_update(path, original, updated)

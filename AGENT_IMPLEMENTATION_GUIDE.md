@@ -1,3 +1,4 @@
+> Cập nhật 04/12/2026: yêu cầu đồng bộ mới của nhóm cho phép sửa local Terraform/IAM/CI/CD và thay thế quy trình feature lab cũ. Kiến trúc hiện hành là dev/core + dev/addons, main-only AWS, OIDC và hai Environments dev-publish/dev-deploy. Dùng k8s-manifests/docs/RUNBOOK.md cho commands/Settings hiện tại; các mô tả credentials/phạm vi cũ bên dưới là baseline lịch sử, không phải yêu cầu xin duyệt lại từng thay đổi local đã được cho phép.
 # AGENT IMPLEMENTATION GUIDE — NT548 EKS & Argo Rollouts
 
 > **Mục đích:** Chỉ dẫn cho coding agent (Codex, Claude Code hoặc tương đương) triển khai phần Kubernetes manifests và GitHub Actions của đồ án NT548.R11. Đây là tài liệu giao việc, không phải báo cáo xác nhận hệ thống đã chạy thành công.

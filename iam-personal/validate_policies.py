@@ -6,7 +6,6 @@ not a replacement for AWS authorization, Access Analyzer, SCPs or live acceptanc
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -132,7 +131,7 @@ def main():
     assert not issues, "\n".join(issues)
     combined = [p for n, p in policies.items() if n.startswith("provisioner-")]
     subst = lambda x: x.replace(ACCOUNT, args.account_id)
-    request = {"aws:RequestedRegion": "us-east-1", **{"aws:RequestTag/" + k: v for k, v in TAGS.items()}, "aws:RequestTag/Name": "nt548-rollouts-lab-eks-cluster"}
+    request = {"aws:RequestedRegion": "us-east-1", **{"aws:RequestTag/" + k: v for k, v in TAGS.items()}, "aws:RequestTag/Name": "nt548-dev-eks-cluster"}
     owned = {"aws:RequestedRegion": "us-east-1", **{"aws:ResourceTag/" + k: v for k, v in TAGS.items()}}
     tests = []
     aws_cases = []
@@ -143,16 +142,16 @@ def main():
         aws_cases.append((name, action, subst(resource), context, expect, docs))
     vpc = f"arn:aws:ec2:us-east-1:{ACCOUNT}:vpc/vpc-123"
     subnet = f"arn:aws:ec2:us-east-1:{ACCOUNT}:subnet/subnet-123"
-    case("Create VPC with feature tags", "ec2:CreateVpc", vpc, request, True)
+    case("Create VPC with dev tags", "ec2:CreateVpc", vpc, request, True)
     case("Create subnet child", "ec2:CreateSubnet", subnet, request, True)
     case("Authorize existing VPC parent", "ec2:CreateSubnet", vpc, owned, True)
     case("Reject unowned parent", "ec2:CreateSubnet", vpc, {"aws:RequestedRegion": "us-east-1"}, False)
     case("Reject untagged creation", "ec2:CreateVpc", vpc, {"aws:RequestedRegion": "us-east-1"}, False)
-    case("Reject different environment", "ec2:DeleteVpc", vpc, {**owned, "aws:ResourceTag/Environment": "dev"}, False)
+    case("Reject different environment", "ec2:DeleteVpc", vpc, {**owned, "aws:ResourceTag/Environment": "staging"}, False)
     case("Reject other region", "ec2:DescribeVpcs", "*", {"aws:RequestedRegion": "ap-southeast-1"}, False)
     case("Read VPC attributes", "ec2:DescribeVpcAttribute", vpc, owned, True)
     case("Tag during atomic creation", "ec2:CreateTags", vpc, {**request, "ec2:CreateAction": "CreateVpc"}, True)
-    case("Reject create tags outside Name prefix", "ec2:CreateTags", vpc, {**request, "ec2:CreateAction": "CreateVpc", "aws:RequestTag/Name": "nt548-dev-vpc"}, False)
+    case("Reject create tags outside Name prefix", "ec2:CreateTags", vpc, {**request, "ec2:CreateAction": "CreateVpc", "aws:RequestTag/Name": "other-vpc"}, False)
     case("Reject claiming unowned resources", "ec2:CreateTags", vpc, {**request, "aws:TagKeys": ["IsolationScope"]}, False)
     case("Reject identity tag removal", "ec2:DeleteTags", vpc, {**owned, "aws:TagKeys": ["Environment"]}, False)
     case("Permit Name tag maintenance", "ec2:CreateTags", vpc, {**owned, "aws:TagKeys": ["Name"]}, True)
@@ -167,16 +166,16 @@ def main():
     eks_request = {**request, "eks:authenticationMode": "API_AND_CONFIG_MAP", "eks:bootstrapClusterCreatorAdminPermissions": "false"}
     case("Create cluster with creator admin disabled", "eks:CreateCluster", "*", eks_request, True)
     case("Reject creator admin enabled", "eks:CreateCluster", "*", {**eks_request, "eks:bootstrapClusterCreatorAdminPermissions": "true"}, False)
-    case("Reject deleting another cluster", "eks:DeleteCluster", CLUSTER.replace("nt548-rollouts-lab-cluster", "another-cluster"), owned, False)
-    case("Manage feature ECR lifecycle", "ecr:PutLifecyclePolicy", REPOS[0], owned, True)
-    case("Reject non-feature ECR", "ecr:DeleteRepository", REPOS[0].replace("nt548-rollouts-lab/", "nt548/"), owned, False)
+    case("Reject deleting another cluster", "eks:DeleteCluster", CLUSTER.replace("nt548-dev-cluster", "another-cluster"), owned, False)
+    case("Manage dev ECR lifecycle", "ecr:PutLifecyclePolicy", REPOS[0], owned, True)
+    case("Reject non-dev ECR", "ecr:DeleteRepository", REPOS[0].replace("nt548/", "other/"), owned, False)
     ci = [policies["ci-publisher"], policies["ci-deployer"]]
-    case("CI can push feature image", "ecr:PutImage", REPOS[0], {"aws:RequestedRegion": "us-east-1"}, True, ci)
+    case("CI can push dev image", "ecr:PutImage", REPOS[0], {"aws:RequestedRegion": "us-east-1"}, True, ci)
     for action in ["ecr:DeleteRepository", "ecr:SetRepositoryPolicy", "iam:PassRole", "iam:CreateRole", "eks:CreateCluster", "eks:AssociateAccessPolicy"]:
         case("CI cannot provision " + action, action, REPOS[0], {"aws:RequestedRegion": "us-east-1"}, False, ci)
     admin_iam = [policies["bootstrap-iam-ADMIN-ONLY"]]
     case("Bootstrap can create exact node role", "iam:CreateRole", NODE_ROLE, request, True, admin_iam)
-    case("Bootstrap cannot create other role", "iam:CreateRole", NODE_ROLE.replace("nt548-rollouts-lab-eks-node-role", "other-role"), request, False, admin_iam)
+    case("Bootstrap cannot create other role", "iam:CreateRole", NODE_ROLE.replace("nt548-dev-eks-node-role", "other-role"), request, False, admin_iam)
     case("Bootstrap can attach worker policy to node", "iam:AttachRolePolicy", NODE_ROLE, {"iam:PolicyARN": "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"}, True, admin_iam)
     case("Bootstrap rejects administrator attachment", "iam:AttachRolePolicy", NODE_ROLE, {"iam:PolicyARN": "arn:aws:iam::aws:policy/AdministratorAccess"}, False, admin_iam)
     case("Bootstrap rejects worker policy on CI", "iam:AttachRolePolicy", CI_ROLE, {"iam:PolicyARN": "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"}, False, admin_iam)
@@ -186,18 +185,14 @@ def main():
     case("Bootstrap creates approved CI access group", "eks:CreateAccessEntry", CLUSTER, ci_context, True, admin_access)
     case("Bootstrap rejects extra CI access group", "eks:CreateAccessEntry", CLUSTER, {**ci_context, "eks:kubernetesGroups": ["nt548-deployer", "other-group"]}, False, admin_access)
     case("Bootstrap rejects empty CI group", "eks:CreateAccessEntry", CLUSTER, {k: v for k, v in ci_context.items() if k != "eks:kubernetesGroups"}, False, admin_access)
-    ci_entry = f"arn:aws:eks:us-east-1:{ACCOUNT}:access-entry/nt548-rollouts-lab-cluster/role/{ACCOUNT}/nt548-rollouts-lab-actions/example-uuid"
+    ci_entry = f"arn:aws:eks:us-east-1:{ACCOUNT}:access-entry/nt548-dev-cluster/role/{ACCOUNT}/nt548-dev-deployer/example-uuid"
     assoc = {"aws:RequestedRegion": "us-east-1", "eks:policyArn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy", "eks:accessScope": "cluster"}
     case("Bootstrap cannot associate cluster admin with CI", "eks:AssociateAccessPolicy", ci_entry, assoc, False, admin_access)
     # Drift/extra-policy defense: explicit deny must still defeat an additional allow.
     extra = combined + [{"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}]
     case("Guardrail defeats extra IAM allow", "iam:CreateRole", "*", {}, False, extra)
     case("Guardrail defeats extra PassRole allow", "iam:PassRole", CI_ROLE, {"iam:PassedToService": "eks.amazonaws.com"}, False, extra)
-    snapshot = HERE / "protected-source-sha256.json"
-    protected = json.loads(snapshot.read_text(encoding="utf-8")) if snapshot.exists() else {}
-    changed = [name for name, digest in protected.items() if hashlib.sha256((HERE.parent / name).read_bytes()).hexdigest() != digest]
-    assert not changed, changed
-    report = {"static": "PASS", "protected_source_files_unchanged": len(protected) if snapshot.exists() else "NOT RUN: local rollback snapshot absent", "policy_sizes": sizes,
+    report = {"static": "PASS", "policy_sizes": sizes,
               "wildcard_allow_actions": wildcard_allows, "authorization_cases": tests,
               "live_plan_apply_destroy": "NOT RUN", "access_analyzer": "NOT RUN", "aws_simulation": "NOT RUN"}
     if args.aws_profile:

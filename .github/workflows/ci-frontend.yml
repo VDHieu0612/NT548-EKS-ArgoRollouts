@@ -2,7 +2,6 @@ name: Frontend CI/CD
 
 "on":
   push:
-    branches: [main, feat/eks-argo-rollouts-cicd]
     paths: &paths
       - 'app/frontend/**'
       - '.github/workflows/ci-frontend.yml'
@@ -10,7 +9,6 @@ name: Frontend CI/CD
       - 'k8s-manifests/scripts/**'
       - 'k8s-manifests/config/**'
   pull_request:
-    branches: [main, feat/eks-argo-rollouts-cicd]
     paths: *paths
   workflow_dispatch:
     inputs:
@@ -37,7 +35,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Resolve branch-local pipeline request
+      - name: Resolve main pipeline request; other refs run checks
         id: mode
         env:
           MANUAL_OPERATION: ${{ inputs.operation }}
@@ -69,7 +67,7 @@ jobs:
           "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s k8s-manifests/tests -p 'test_*.py' -v
           "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/scripts/install_tools.py --directory "$RUNNER_TEMP/nt548-tools"
           "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/schema_check.py --kubeconform "$RUNNER_TEMP/nt548-tools/kubeconform"
-          "$RUNNER_TEMP/nt548-tools/actionlint" .github/workflows/ci-backend.yml .github/workflows/ci-frontend.yml
+          "$RUNNER_TEMP/nt548-tools/actionlint" .github/workflows/*.yml
       - name: Install dependencies
         run: npm ci
       - name: Build production SPA
@@ -79,14 +77,16 @@ jobs:
     needs: [request, build]
     if: >-
       github.event_name != 'pull_request' &&
-      ((github.ref == 'refs/heads/main' && vars.AWS_PUBLISH_ENABLED == 'true') ||
-       (github.ref == 'refs/heads/feat/eks-argo-rollouts-cicd' && vars.FEATURE_AWS_PUBLISH_ENABLED == 'true')) &&
+      github.ref == 'refs/heads/main' && vars.AWS_PUBLISH_ENABLED == 'true' &&
       contains(fromJSON('["bootstrap","release"]'), needs.request.outputs.operation)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    environment: ${{ github.ref_name == 'main' && 'aws-publish' || 'feature-aws-publish' }}
+    environment: dev-publish
+    permissions:
+      contents: read
+      id-token: write
     env:
-      DEPLOY_BRANCH: ${{ github.ref_name }}
+      DEPLOY_BRANCH: main
     concurrency:
       group: ecr-frontend-${{ github.ref_name }}-${{ github.sha }}
       cancel-in-progress: false
@@ -99,20 +99,19 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Require configured publish and manifest permissions
+      - name: Validate OIDC role configuration
         env:
-          ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          SECRET_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
-          MANIFEST_PUSH_ENABLED: ${{ (github.ref_name == 'main' && vars.MANIFEST_PUSH_ENABLED == 'true') || (github.ref_name == 'feat/eks-argo-rollouts-cicd' && vars.FEATURE_MANIFEST_PUSH_ENABLED == 'true') }}
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
         run: |
-          test -n "$ACCESS_KEY" && test -n "$SECRET_KEY" && test -n "$SESSION_TOKEN"
-          test "$MANIFEST_PUSH_ENABLED" = true
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+          test "$AWS_ROLE_ARN" = "arn:aws:iam::${AWS_ACCOUNT_ID}:role/nt548-dev-publisher"
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5 commit
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: gha-${{ github.run_id }}-${{ github.run_attempt }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-duration-seconds: 3600
           aws-region: us-east-1
           unset-current-credentials: true
           mask-aws-account-id: true
@@ -125,7 +124,6 @@ jobs:
         env:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
           EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
-          ECR_PREFIX: ${{ vars.ECR_PREFIX }}
           ECR_BACKEND_URI: ${{ vars.ECR_BACKEND_URI }}
           ECR_FRONTEND_URI: ${{ vars.ECR_FRONTEND_URI }}
           VITE_API_PATH: ${{ vars.VITE_API_PATH || '' }}
@@ -134,12 +132,11 @@ jobs:
 
   manifest:
     needs: publish
-    if: needs.publish.result == 'success'
+    if: needs.publish.result == 'success' && vars.MANIFEST_PUSH_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: ${{ github.ref_name == 'main' && 'manifest-write' || 'feature-manifest-write' }}
     env:
-      DEPLOY_BRANCH: ${{ github.ref_name }}
+      DEPLOY_BRANCH: main
     permissions:
       contents: write
     steps:
@@ -156,7 +153,6 @@ jobs:
         env:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
           EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
-          ECR_PREFIX: ${{ vars.ECR_PREFIX }}
           ECR_BACKEND_URI: ${{ vars.ECR_BACKEND_URI }}
           ECR_FRONTEND_URI: ${{ vars.ECR_FRONTEND_URI }}
           VITE_API_PATH: ${{ vars.VITE_API_PATH || '' }}
@@ -168,38 +164,42 @@ jobs:
   deploy:
     needs: [request, build, manifest]
     if: >-
-      always() && needs.build.result == 'success' &&
+      !cancelled() && needs.build.result == 'success' &&
       github.event_name != 'pull_request' &&
-      ((github.ref == 'refs/heads/main' && vars.CD_ENABLED == 'true') ||
-       (github.ref == 'refs/heads/feat/eks-argo-rollouts-cicd' && vars.FEATURE_CD_ENABLED == 'true')) &&
+      github.ref == 'refs/heads/main' && vars.CD_ENABLED == 'true' &&
       (needs.request.outputs.operation == 'deploy-existing' ||
        (needs.request.outputs.operation == 'release' && needs.manifest.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    environment: ${{ github.ref_name == 'main' && 'eks-app' || 'feature-eks-app' }}
+    environment: dev-deploy
+    permissions:
+      contents: read
+      id-token: write
     env:
-      DEPLOY_BRANCH: ${{ github.ref_name }}
+      DEPLOY_BRANCH: main
     # Pending jobs may coalesce. Every job reconciles BOTH components from latest source branch.
     concurrency:
-      group: eks-app-${{ github.ref_name }}
+      group: nt548-dev-app
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.ref_name }}
+          ref: main
           fetch-depth: 0
           persist-credentials: true
-      - name: Require temporary AWS credentials
+      - name: Validate OIDC role configuration
         env:
-          ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          SECRET_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
-        run: test -n "$ACCESS_KEY" && test -n "$SECRET_KEY" && test -n "$SESSION_TOKEN"
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+        run: |
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+          test "$AWS_ROLE_ARN" = "arn:aws:iam::${AWS_ACCOUNT_ID}:role/nt548-dev-deployer"
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5 commit
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: gha-${{ github.run_id }}-${{ github.run_attempt }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-duration-seconds: 3600
           aws-region: us-east-1
           unset-current-credentials: true
           mask-aws-account-id: true
@@ -213,7 +213,6 @@ jobs:
         env:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
           EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
-          ECR_PREFIX: ${{ vars.ECR_PREFIX }}
           ECR_BACKEND_URI: ${{ vars.ECR_BACKEND_URI }}
           ECR_FRONTEND_URI: ${{ vars.ECR_FRONTEND_URI }}
           VITE_API_PATH: ${{ vars.VITE_API_PATH || '' }}

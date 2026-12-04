@@ -1,7 +1,7 @@
 terraform {
   required_version = ">= 1.9, < 2.0"
   backend "local" {
-    path = "feature-core.tfstate"
+    path = "dev-core.tfstate"
   }
   required_providers {
     aws = {

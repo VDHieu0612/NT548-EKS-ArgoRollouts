@@ -1,9 +1,9 @@
 locals {
-  stack  = "nt548-rollouts-lab"
-  branch = "feat/eks-argo-rollouts-cicd"
+  stack  = "nt548-dev"
+  branch = "main"
   tags = {
     Project          = "nt548"
-    Environment      = "feature-lab"
+    Environment      = "dev"
     DeploymentBranch = local.branch
     IsolationScope   = local.stack
     ManagedBy        = "Terraform"
@@ -12,12 +12,12 @@ locals {
 
 module "vpc" {
   source               = "../../../modules/vpc"
-  project_name         = "nt548-rollouts"
-  environment          = "lab"
-  vpc_cidr             = "10.48.0.0/16"
+  project_name         = "nt548"
+  environment          = "dev"
+  vpc_cidr             = "10.0.0.0/16"
   availability_zones   = ["us-east-1a", "us-east-1b"]
-  public_subnet_cidrs  = ["10.48.1.0/24", "10.48.2.0/24"]
-  private_subnet_cidrs = ["10.48.10.0/24", "10.48.20.0/24"]
+  public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
+  private_subnet_cidrs = ["10.0.10.0/24", "10.0.20.0/24"]
   enable_nat_gateway   = true
   single_nat_gateway   = true
   tags                 = local.tags
@@ -25,9 +25,9 @@ module "vpc" {
 
 module "ecr" {
   source               = "../../../modules/ecr"
-  project_name         = local.stack
-  environment          = "feature-lab"
-  repository_names     = ["backend", "frontend"]
+  project_name         = "nt548"
+  environment          = "dev"
+  repository_names     = ["frontend", "backend"]
   image_tag_mutability = "IMMUTABLE"
   expire_tagged_images = false
   tags                 = local.tags
@@ -35,8 +35,8 @@ module "ecr" {
 
 module "eks" {
   source                              = "../../../modules/eks"
-  project_name                        = "nt548-rollouts"
-  environment                         = "lab"
+  project_name                        = "nt548"
+  environment                         = "dev"
   kubernetes_version                  = "1.34"
   vpc_id                              = module.vpc.vpc_id
   subnet_ids                          = module.vpc.private_subnet_ids
@@ -54,8 +54,8 @@ module "eks" {
       kubernetes_groups = []
       administrator     = true
     }
-    ci = {
-      principal_arn     = local.ci_principal_arn
+    deployer = {
+      principal_arn     = aws_iam_role.ci["deployer"].arn
       kubernetes_groups = ["nt548-deployer"]
       administrator     = false
     }

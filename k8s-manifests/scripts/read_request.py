@@ -9,7 +9,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def operation(event, branch, component, values, manual=""):
-    if event == "pull_request":
+    if event == "pull_request" or branch != "main":
+        return "checks"
+    if event not in ("push", "workflow_dispatch"):
         return "checks"
     validate_branch(branch)
     requested = manual if event == "workflow_dispatch" else values[branch][component]

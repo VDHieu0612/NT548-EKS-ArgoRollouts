@@ -1,10 +1,13 @@
 """Explicit AWS operations for approved Actions jobs. Never run automatically on import."""
 import argparse
+import base64
 from contextlib import contextmanager
 import io
 import json
 import os
 import re
+import socket
+import ssl
 from pathlib import Path
 import subprocess
 import sys
@@ -12,11 +15,47 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 from common import ROOT, SHA, FILES, aws_identity, config, documents, image_sha, output, registry, repository, run, deployment_branch, ecr_prefix, repository_fingerprint
 from branch_policy import profile, validate_cluster
 from git_writer import latest_tree
 from render import render
+
+
+def endpoint_probe(state):
+    """Read-only DNS/TCP/TLS check before kubectl; never edits endpoint CIDRs."""
+    endpoint = urlsplit(state.get("endpoint", ""))
+    if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.port not in (None, 443):
+        raise ValueError("EKS DescribeCluster did not return an expected HTTPS API endpoint.")
+    try:
+        ca = base64.b64decode(state["certificateAuthority"]["data"], validate=True).decode("ascii")
+        context = ssl.create_default_context(cadata=ca)
+    except (KeyError, ValueError, ssl.SSLError, UnicodeError):
+        raise ValueError("Cannot load the EKS API certificate authority; check the selected cluster configuration.") from None
+    try:
+        addresses = list(dict.fromkeys(item[4][0] for item in socket.getaddrinfo(endpoint.hostname, 443, type=socket.SOCK_STREAM)))
+    except OSError:
+        raise ValueError("EKS API DNS lookup failed. Check runner DNS/VPN and the public endpoint configuration; no CIDR was changed.") from None
+    if not addresses:
+        raise ValueError("EKS API DNS returned no addresses; check runner DNS and endpoint configuration.")
+    tls_failed = False
+    for address in addresses[:4]:
+        connected = False
+        try:
+            with socket.create_connection((address, 443), timeout=8) as transport:
+                connected = True
+                with context.wrap_socket(transport, server_hostname=endpoint.hostname):
+                    print("EKS API network probe passed: DNS, TCP 443 and verified cluster TLS.")
+                    return
+        except ssl.SSLError:
+            tls_failed = True
+        except OSError:
+            tls_failed = tls_failed or connected
+            continue
+    if tls_failed:
+        raise ValueError("EKS API TLS handshake/verification failed after TCP connection. Check the cluster CA, endpoint and any intercepting proxy; do not disable TLS verification.")
+    raise ValueError("EKS API TCP 443 is unreachable from this runner. Check publicAccessCidrs against runner egress, public endpoint access, outbound firewall/VPN and routing. OIDC/IAM success does not establish network reachability; no CIDR was changed.")
 
 
 def publish(component, sha, cfg):
@@ -88,12 +127,13 @@ def cluster(cfg):
     validate_cluster(branch, name)
     aws_identity(cfg)
     state = json.loads(run(["aws", "eks", "describe-cluster", "--name", name, "--region", "us-east-1", "--output", "json"]))["cluster"]
-    if expected_cluster and (state.get("tags", {}).get("DeploymentBranch") != branch or state.get("tags", {}).get("IsolationScope") != ecr_prefix(cfg)):
-        raise ValueError("Cluster isolation tags do not match the feature environment.")
+    if expected_cluster and (state.get("tags", {}).get("DeploymentBranch") != branch or state.get("tags", {}).get("Environment") != "dev" or state.get("tags", {}).get("IsolationScope") != "nt548-dev"):
+        raise ValueError("Cluster ownership tags do not match the shared dev environment.")
     if state["status"] != "ACTIVE" or state["version"] != "1.34":
         raise ValueError("EKS must be ACTIVE on the configured Kubernetes 1.34 baseline.")
     if not state["resourcesVpcConfig"].get("endpointPublicAccess"):
         raise ValueError("GitHub-hosted runner cannot reach a private-only endpoint; arrange an approved runner/network. Do not open the endpoint automatically.")
+    endpoint_probe(state)
     with tempfile.TemporaryDirectory(prefix="nt548-kube-") as temp:
         kubeconfig = str(Path(temp) / "config")
         run(["aws", "eks", "update-kubeconfig", "--name", name, "--region", "us-east-1", "--kubeconfig", kubeconfig, "--alias", "nt548-actions"])

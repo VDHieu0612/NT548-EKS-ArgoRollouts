@@ -23,8 +23,8 @@
         "ecr:PutImage"
       ],
       "Resource": [
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
       ],
       "Condition": {
         "StringEquals": {

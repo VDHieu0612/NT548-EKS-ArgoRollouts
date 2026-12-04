@@ -46,6 +46,9 @@ def registry(cfg):
 
 def deployment_branch(cfg):
     branch = validate_branch(cfg.get("DEPLOY_BRANCH") or "")
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    if event and event not in ("push", "workflow_dispatch"):
+        raise ValueError("Only main push or workflow_dispatch may perform cloud operations.")
     ref = os.environ.get("GITHUB_REF")
     if ref and ref != f"refs/heads/{branch}":
         raise ValueError("Workflow ref does not match the selected deployment branch.")
@@ -55,7 +58,7 @@ def deployment_branch(cfg):
 def ecr_prefix(cfg):
     expected = profile(cfg.get("DEPLOY_BRANCH") or "")["ecr_prefix"]
     if cfg.get("ECR_PREFIX") and cfg["ECR_PREFIX"] != expected:
-        raise ValueError("ECR prefix conflicts with the branch isolation policy.")
+        raise ValueError("ECR prefix must match the shared nt548 repositories.")
     return expected
 
 
@@ -80,7 +83,7 @@ def repository_fingerprint(cfg, component):
 
 def verify_repository_fingerprint(cfg, component, published):
     if repository_fingerprint(cfg, component) != published:
-        raise ValueError("Publisher and manifest Environment account/ECR configuration do not match.")
+        raise ValueError("Publisher and writer account/ECR configuration do not match.")
 
 
 def aws_identity(cfg):

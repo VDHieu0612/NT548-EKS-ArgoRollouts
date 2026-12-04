@@ -7,7 +7,7 @@
       "Action": [
         "eks:CreateAccessEntry"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
       "Condition": {
         "Null": {
           "eks:kubernetesGroups": "true"
@@ -15,9 +15,9 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform",
           "eks:principalArn": "arn:aws:iam::ACCOUNT_ID:user/nt548-provisioner",
           "eks:accessEntryType": "STANDARD"
@@ -30,7 +30,7 @@
       "Action": [
         "eks:CreateAccessEntry"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
       "Condition": {
         "ForAllValues:StringEquals": {
           "eks:kubernetesGroups": [
@@ -43,11 +43,11 @@
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform",
-          "eks:principalArn": "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-actions",
+          "eks:principalArn": "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-deployer",
           "eks:accessEntryType": "STANDARD"
         }
       }
@@ -62,8 +62,8 @@
         "eks:ListAssociatedAccessPolicies"
       ],
       "Resource": [
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/role/ACCOUNT_ID/nt548-rollouts-lab-actions/*"
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-dev-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-dev-cluster/role/ACCOUNT_ID/nt548-dev-deployer/*"
       ],
       "Condition": {
         "StringEquals": {
@@ -78,16 +78,16 @@
         "eks:TagResource"
       ],
       "Resource": [
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/role/ACCOUNT_ID/nt548-rollouts-lab-actions/*"
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-dev-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-dev-cluster/role/ACCOUNT_ID/nt548-dev-deployer/*"
       ],
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",
           "aws:RequestTag/Project": "nt548",
-          "aws:RequestTag/Environment": "feature-lab",
-          "aws:RequestTag/IsolationScope": "nt548-rollouts-lab",
-          "aws:RequestTag/DeploymentBranch": "feat/eks-argo-rollouts-cicd",
+          "aws:RequestTag/Environment": "dev",
+          "aws:RequestTag/IsolationScope": "nt548-dev",
+          "aws:RequestTag/DeploymentBranch": "main",
           "aws:RequestTag/ManagedBy": "Terraform"
         }
       }
@@ -99,7 +99,7 @@
         "eks:AssociateAccessPolicy",
         "eks:DisassociateAccessPolicy"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-dev-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",

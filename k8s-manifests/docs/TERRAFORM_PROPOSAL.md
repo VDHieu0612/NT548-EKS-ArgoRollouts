@@ -1,54 +1,70 @@
-# Terraform review map — đã sửa local, chưa plan/apply AWS
+# Terraform review — dev chung Core/Add-ons
 
-Cập nhật 29/11/2026. Người dùng cho phép sửa terraform/ để chuẩn bị feature lab.
-Đây là code để Hiếu review, không phải báo cáo hạ tầng đã tạo.
+Cập nhật 04/12/2026. Theo quyết định nhóm: bỏ cấu hình feature riêng, giữ một EKS trên
+AWS Personal, VPC 10.0.0.0/16, ECR nt548/backend và nt548/frontend. Chỉ thay source local;
+không thao tác state, AWS hoặc Git remote.
 
-## A. Compatibility và VPC
+## So sánh cấu hình
 
-- dev/main.tf: ingress-nginx 4.11.3 → 4.15.1; không apply shared dev state.
-- feature/addons dùng chart 4.15.1/controller 1.15.1, Service LoadBalancer.
-  [Compatibility table](https://github.com/kubernetes/ingress-nginx/blob/helm-chart-4.15.1/README.md#supported-versions-table)
-  liệt kê Kubernetes 1.34. Upgrade không khôi phục bảo trì sau retirement, chỉ là
-  sửa compatibility cho lab theo hướng đã duyệt.
-- modules/vpc: subnet NAT và routes/associations đúng single/multi/no NAT; single-NAT
-  default giữ hành vi, không thêm network technology.
+| Phần | Dev trước | Feature cải tiến | Dev hiện tại |
+|---|---|---|---|
+| Root/state | Một root, implicit terraform.tfstate | Core/Add-ons tách, hai local states | dev/core/dev-core.tfstate và dev/addons/dev-addons.tfstate |
+| Network | 10.0.0.0/16 | Lab 10.48.0.0/16 | 10.0.0.0/16; public .1/.2, private .10/.20 /24 |
+| Names | nt548-dev-cluster, nt548/* | Cluster/ECR prefix riêng | Giữ tên dev/ECR đã thống nhất |
+| EKS auth | CONFIG_MAP/creator admin | API_AND_CONFIG_MAP, entries rõ | Giữ cơ chế feature; provisioner admin, chỉ deployer vào group |
+| CI IAM | Chưa có trong root dev | Một role/user dùng chung publisher+deployer, STS issuer | Hai roles OIDC/boundaries tách, exact repo/environment/audience |
+| ECR | Mutable và count-based expiry | Immutable, chỉ untagged 7 ngày | Giữ immutable/rollback retention; không force delete |
+| Helm | Gộp với AWS root | Tách, timeout/wait, password validation/YAML encoding | Giữ tách Add-ons; password không default |
+| Guards | Ít kiểm tra input | Account allowlist, IAM ARN, CIDRs, cluster ownership | Giữ và chuyển sang tên dev/main; account/workspace guard Add-ons |
 
-## B. EKS authorization, giữ defaults dev
+Provider locks giữ AWS 5.100.0, Helm 2.17.0, Kubernetes 2.38.0. Kubernetes 1.34,
+AL2023 AMD64, node sizes/count, chart pins, single NAT và VPC fixes single/multi/no-NAT
+được tái sử dụng. Không đổi source app, Dockerfiles, thêm Argo CD, PVC hoặc analysis giả.
 
-modules/eks/access.tf và variables/main thêm auth mode, bootstrap creator admin,
-access principal map, public CIDRs và AMI opt-in. Defaults CONFIG_MAP/true/empty/null
-AMI giữ baseline dev. Feature cung cấp API_AND_CONFIG_MAP, bootstrap creator admin=false,
-provisioner admin access entry/policy và CI entry group nt548-deployer.
+## IAM/OIDC và quyền quản trị
 
-Không dùng STS session ARN. IAM principals cùng account test và khác nhau. Core tạo
-CI role riêng hoặc nhận existing principal; attach policies vào existing cần opt-in.
-CI policies giới hạn ECR lab/DescribeCluster/DescribeImages, RBAC app/preflight reads;
-không cluster-admin hoặc đọc Secrets. [Provider access entry](https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/eks_access_entry.html.markdown).
+Publisher chỉ được ECR token/upload/PutImage/describe hai repos. Deployer chỉ
+DescribeCluster đúng cluster và DescribeImages đúng hai repos; EKS RBAC giới hạn app,
+đọc preflight ở cluster/controller namespaces. Publisher không EKS Access Entry.
+Mỗi role gắn đúng một policy, dùng policy đó làm permissions boundary; không hợp
+nhất lại quyền hoặc dùng provisioner credentials trong CI.
 
-## C. ECR rollback retention
+Core tạo GitHub provider khi input existing_github_oidc_provider_arn=null; nếu provider
+account-wide đã có, truyền ARN để tham chiếu mà không quản lý/xóa. Trust StringEquals
+repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish hoặc dev-deploy và audience
+sts.amazonaws.com. Environment branch restrictions main là điều kiện vận hành bắt buộc.
 
-Module thêm expire_tagged_images/untagged_retention_days, giữ legacy defaults dev.
-Feature IMMUTABLE, giữ SHA tags, chỉ expire untagged sau 7 ngày; không count-expire
-image stable/preview/rollback. Theo dõi storage và cleanup tagged images theo duyệt riêng.
+Core chứa IAM/OIDC/access-entry mutations, vẫn do admin đáng tin cậy thực hiện; bộ
+provisioner guardrails không cho tự cấp IAM/access quyền. iam-personal đã đổi inventory
+sang dev, bỏ credential issuer/boundary chung và giữ deny/PassRole/tag/region guards.
+Bootstrap policy cho phép quản lý đúng provider và boundaries nhưng không kiểm soát được
+nội dung policy/trust JSON; không giao cho principal không đáng tin cậy.
 
-## D. Hai roots/states mới
+## State và ECR: quyết định phải thực hiện riêng
 
-| Root | State riêng | Ownership |
-|---|---|---|
-| feature/core | feature-core.tfstate | VPC/ECR/EKS/IAM/access entries, account allowlist |
-| feature/addons | feature-addons.tfstate | Helm controllers/monitoring, namespace app/RBAC |
+Đã kiểm tra tồn tại các tên state chuẩn trong repo, không thấy; không đọc state hoặc
+xác minh AWS/outside checkout. Không tự migrate/import hoặc kết luận cloud trống.
+Dev cũ gộp Helm có thể còn state ở nơi khác; feature đã từng triển khai cũng cần đối
+chiếu state có thẩm quyền. New root không tự nhận resources cũ dù giữ tên. Tạo mới vào
+account có nt548/* sẵn sẽ conflict; không xóa ECR/images để vượt lỗi.
 
-Cluster nt548-rollouts-lab-cluster, ECR nt548-rollouts-lab/*, tags branch/scope riêng.
-Không dùng, import hoặc migrate dev/shared state. Add-ons chỉ đọc core state riêng,
-có cluster name guard. [Kubernetes manifest provider](https://github.com/hashicorp/terraform-provider-kubernetes/blob/v2.38.0/templates/resources/manifest.md.tmpl)
-cần API khi plan, nên core apply phải xong trước plan add-ons; không dùng -target.
+Khi phát hiện ownership cũ, trình admin bản kiểm kê + backup + phương án migrate/import
+được review, hoặc cleanup được duyệt rồi provision lại. Chưa cung cấp moved blocks vì
+chúng không tự chuyển resources giữa các backend/root khác nhau; không có state command
+nào được chạy. Thứ tự ECR frontend/backend giữ như dev ban đầu để tránh đảo index.
 
-Grafana sensitive variable không default, YAML encoded; bảo vệ state/plan vì secret
-vẫn có thể nằm trong đó. Provider lockfiles theo root, input JSON/state/plan ignored.
+Local backend không có S3 state key. Add-ons đọc ../core/dev-core.tfstate cố định,
+workspace default; không dùng workspace/checkout khác để tạo thêm stack cùng names.
+Nhóm chỉ vận hành một state set, backup có kiểm soát; state/plan Add-ons có thể chứa
+Grafana password. Không nâng cấp backend chung ngoài phạm vi này.
 
-## E. Review/checks
+## Thứ tự và kiểm tra
 
-Fmt/check và validate core/add-ons/dev pass ở scratch, init backend=false, chỉ copy
-.tf/templates, không state. Không plan/apply AWS hoặc đọc shared state. Hiếu cần review
-account/principals/trust/attachments/CIDRs/node quota/capacity/budget và plan từng root
-trước khi apply. Xem [RUNBOOK.md](RUNBOOK.md) cho thứ tự và manual approvals.
+Core plan/review/apply trước Add-ons plan/review/apply. Destroy ứng dụng trước Add-ons,
+chờ LoadBalancer cleanup rồi Core; nonempty ECR cần quyết định retention/cleanup riêng.
+Provider được tham chiếu không bị destroy; provider do Core tạo phải review consumers
+trước destroy. Chi tiết commands/manual tasks: [RUNBOOK](RUNBOOK.md).
+
+Fmt, validate trong scratch/backend=false và mocked Terraform tests được ghi ở
+[TEST_REPORT](TEST_REPORT.md). Không dùng kết quả đó để xác nhận IAM thực tế, quota,
+network, OIDC token, runtime controllers hoặc triển khai AWS.

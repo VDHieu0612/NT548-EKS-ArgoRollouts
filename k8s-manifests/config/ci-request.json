@@ -1,4 +1,7 @@
 {
-  "main": {"backend": "release", "frontend": "release", "nonce": "initial"},
-  "feat/eks-argo-rollouts-cicd": {"backend": "checks", "frontend": "checks", "nonce": "initial"}
+  "main": {
+    "backend": "release",
+    "frontend": "release",
+    "nonce": "initial"
+  }
 }

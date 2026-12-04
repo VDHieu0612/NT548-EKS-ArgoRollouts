@@ -24,7 +24,7 @@
       }
     },
     {
-      "Sid": "RefreshFeatureRoles",
+      "Sid": "RefreshDevRoles",
       "Effect": "Allow",
       "Action": [
         "iam:GetRole",
@@ -34,13 +34,14 @@
         "iam:ListRoleTags"
       ],
       "Resource": [
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-cluster-role",
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-node-role",
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-actions"
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-cluster-role",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-node-role",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-publisher",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-deployer"
       ]
     },
     {
-      "Sid": "RefreshFeaturePolicies",
+      "Sid": "RefreshDevPolicies",
       "Effect": "Allow",
       "Action": [
         "iam:GetPolicy",
@@ -49,9 +50,18 @@
         "iam:ListPolicyTags"
       ],
       "Resource": [
-        "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-publisher",
-        "arn:aws:iam::ACCOUNT_ID:policy/nt548-rollouts-lab-deployer"
+        "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-publisher",
+        "arn:aws:iam::ACCOUNT_ID:policy/nt548-dev-deployer"
       ]
+    },
+    {
+      "Sid": "ReadGitHubOidcProvider",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetOpenIDConnectProvider",
+        "iam:ListOpenIDConnectProviderTags"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"
     },
     {
       "Sid": "ReadCluster",
@@ -62,7 +72,7 @@
         "eks:ListTagsForResource",
         "eks:ListAccessEntries"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-rollouts-lab-cluster",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:cluster/nt548-dev-cluster",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1"
@@ -77,7 +87,7 @@
         "eks:DescribeUpdate",
         "eks:ListTagsForResource"
       ],
-      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-rollouts-lab-cluster/nt548-rollouts-lab-node-group/*",
+      "Resource": "arn:aws:eks:us-east-1:ACCOUNT_ID:nodegroup/nt548-dev-cluster/nt548-dev-node-group/*",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1"
@@ -92,8 +102,8 @@
         "eks:ListAssociatedAccessPolicies"
       ],
       "Resource": [
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
-        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-rollouts-lab-cluster/role/ACCOUNT_ID/nt548-rollouts-lab-actions/*"
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-dev-cluster/user/ACCOUNT_ID/nt548-provisioner/*",
+        "arn:aws:eks:us-east-1:ACCOUNT_ID:access-entry/nt548-dev-cluster/role/ACCOUNT_ID/nt548-dev-deployer/*"
       ],
       "Condition": {
         "StringEquals": {
@@ -110,8 +120,8 @@
         "ecr:ListTagsForResource"
       ],
       "Resource": [
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/backend",
-        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548-rollouts-lab/frontend"
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/backend",
+        "arn:aws:ecr:us-east-1:ACCOUNT_ID:repository/nt548/frontend"
       ],
       "Condition": {
         "StringEquals": {

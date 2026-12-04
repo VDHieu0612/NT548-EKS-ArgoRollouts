@@ -68,11 +68,13 @@
         "eks:UpdateClusterVersion",
         "eks:UpdateNodegroupConfig",
         "eks:UpdateNodegroupVersion",
+        "iam:GetOpenIDConnectProvider",
         "iam:GetPolicy",
         "iam:GetPolicyVersion",
         "iam:GetRole",
         "iam:GetRolePolicy",
         "iam:ListAttachedRolePolicies",
+        "iam:ListOpenIDConnectProviderTags",
         "iam:ListPolicyTags",
         "iam:ListPolicyVersions",
         "iam:ListRolePolicies",
@@ -102,8 +104,8 @@
       "Effect": "Deny",
       "Action": "iam:PassRole",
       "NotResource": [
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-cluster-role",
-        "arn:aws:iam::ACCOUNT_ID:role/nt548-rollouts-lab-eks-node-role"
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-cluster-role",
+        "arn:aws:iam::ACCOUNT_ID:role/nt548-dev-eks-node-role"
       ]
     },
     {
