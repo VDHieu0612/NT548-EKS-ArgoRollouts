@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import git_writer
+from github_fixture import isolate_github
 
 
 class WriterTests(unittest.TestCase):
@@ -20,6 +21,7 @@ class WriterTests(unittest.TestCase):
         return self.git(repo, "rev-parse", "HEAD")
 
     def setUp(self):
+        isolate_github(self)
         self.temp = tempfile.TemporaryDirectory(prefix="nt548-writer-")
         self.base = Path(self.temp.name)
         self.repo = self.base / "source"

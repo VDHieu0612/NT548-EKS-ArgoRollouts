@@ -1,5 +1,105 @@
 # TEST_REPORT — tích hợp Monitoring với Dev/OIDC
 
+## Sửa test isolation trên Pull Request — 04/12/2026
+
+Baseline `8be9f1a` gồm cả Terraform cross-platform checksums và PromQL Docker permissions
+đã pass. Đợt này chỉ thay Python tests/test fixtures/test harness và report này. Không
+sửa security guard, production scripts, workflows/permissions, IAM/OIDC, Terraform/locks,
+Monitoring source/policies hoặc kiến trúc. Không AWS, Kubernetes thật, merge main,
+commit/push hoặc sửa GitHub environment ở cấp workflow.
+
+### Nguyên nhân chính xác của 4 failures
+
+Đã chạy lại source trước sửa dưới context PR giả lập: 97 tests, đúng 4 failures, không
+errors. `common.deployment_branch()` kiểm event trước ref và trước mọi cloud boundary.
+Hai fixture chỉ patch `GITHUB_REF=''`, vẫn kế thừa `GITHUB_EVENT_NAME=pull_request`.
+Guard vì thế từ chối đúng với `Only main push or workflow_dispatch may perform cloud
+operations.`, trước khi test tới nhánh lỗi đang muốn kiểm chứng.
+
+| Test trước sửa | Nhánh cần kiểm tra | Kết quả thực khi ambient event là PR |
+|---|---|---|
+| test_cloud.CloudGuardTests.test_ecr_denied_does_not_get_treated_as_absent_image | ECR read denied → Cannot establish | Event guard từ chối trước aws_identity/ECR mock |
+| test_cloud.CloudGuardTests.test_ecr_existing_tag_blocks_docker_and_push | Image SHA đã tồn tại → already exists | Event guard từ chối trước ECR mock |
+| test_monitoring_integration.DeploymentSequenceTests.test_evidence_failure_fails_job_without_promote_undo_or_monitoring_writes | Sau apply/smoke → no canary traffic | Event guard từ chối trước latest_tree/cluster/preflight |
+| test_monitoring_integration.DeploymentSequenceTests.test_missing_monitoring_prevents_any_application_apply | Monitoring preflight → monitoring missing | Event guard từ chối trước preflight mock |
+
+Feature push có event push nên không lộ lỗi kế thừa event. Không sửa production guard
+để làm test qua. Full before-fix PR run: `Ran 97 tests in 77.035s; FAILED (failures=4)`.
+
+### Phạm vi sửa và rà soát toàn bộ tests
+
+- `github_fixture.py`: context manager test-only dùng patch.dict(clear=True), loại mọi
+  GITHUB_*/RUNNER_* kế thừa rồi nạp context tối thiểu rõ ràng. Giữ PATH/TEMP/OS settings
+  để Git và HTTP fixtures hoạt động; khôi phục toàn bộ môi trường khi thoát/lỗi. Helper
+  đăng ký addCleanup/ExitStack, tương thích Python 3.10, không dùng TestCase.enterContext.
+- `test_cloud.py`: CloudGuardTests dùng synthetic main push để tới đúng nhánh ECR mock.
+- `test_monitoring_integration.py`: DeploymentSequenceTests.exercise dùng cùng fixture;
+  giữ nguyên mocks cloud.run/latest_tree/cluster/preflight/current_rollout/seed/wait/smoke/
+  evidence. Vì vậy pipeline errors kiểm chứng được tại đúng stage và không gọi cloud thật.
+- `test_branch_policy.py`: context của từng test rõ ràng; ref mismatch phải trả đúng
+  Workflow ref, PR event với main ref phải trả đúng Only main push. Trước đây ref test
+  có thể pass vì lý do sai khi kế thừa event PR. Thêm main/local/dispatch allowed checks
+  và deny tests gọi publish/deploy/cluster thật ở entrypoint nhưng mock mọi boundary.
+- `test_git_writer.py`: cô lập cả command-file paths. common.output() có thể ghi vào
+  GITHUB_OUTPUT thật nếu kế thừa; writer fixtures nay không chạm runner output/env files.
+  Git commits/fetch/push trong regression chỉ thuộc temporary local bare repositories.
+- `test_github_fixture.py`: kiểm không ghi command file, giữ PATH, restore cả khi exception
+  và local context không kế thừa GITHUB_*/RUNNER_*.
+- Rà tất cả test_*.py và environment reads của production helpers: các test render/IAM/
+  contract/update-image dùng config/source/temp Git riêng; endpoint probe mock DNS/TCP/TLS,
+  Monitoring dùng fake kube/API và HTTP loopback. read_request.operation nhận event/branch
+  bằng arguments. Không còn test nào chỉ xóa ref rồi vô tình dùng event thật của runner.
+
+8 tests mới đưa Python regression từ 97 lên 105: 5 branch-policy tests và 3 fixture tests.
+Các deny cases bao gồm PR với main ref, feature push với config DEPLOY_BRANCH=main,
+feature workflow_dispatch, pull_request_target/schedule/unknown. Cả publish, deploy và
+cluster phải raise trước aws_identity/run/latest_tree/endpoint_probe/subprocess; các
+mock đó đều assert_not_called. Không mock deployment_branch để bỏ qua security guard.
+
+### Matrix độc lập và kết quả thực tế
+
+`run_context_matrix.py` chạy cả hai Python suites trong subprocess mới cho từng context.
+Nó loại ambient GitHub/runner/AWS variables, nạp event/ref/name/head/base giả lập; command
+files GITHUB_OUTPUT/ENV/PATH/STATE/STEP_SUMMARY nằm trong sandbox, kiểm không bị sửa. Không
+patch workflow thật. Trong child, subprocess ngoài Git/Python và kết nối ngoài loopback
+bị fail ngay, để phát hiện cloud boundary chưa mock. Các HTTP loopback và Git fixture
+là I/O local có chủ đích, không phải cloud operations.
+
+| Context ngoài suite | GitHub event / ref | App/tooling regression | Monitoring | Command files |
+|---|---|---|---|---|
+| local | Không GitHub/runner context | PASS 105/105 (4.632s) | PASS 30/30 (1.554s) | Không tạo |
+| feature_push | push / refs/heads/feat/fixture | PASS 105/105 (4.669s) | PASS 30/30 (1.470s) | Không đổi |
+| main_push | push / refs/heads/main | PASS 105/105 (4.319s) | PASS 30/30 (1.778s) | Không đổi |
+| pull_request | pull_request / refs/pull/42/merge, head feat/fixture, base main | PASS 105/105 (4.050s) | PASS 30/30 (1.389s) | Không đổi |
+| workflow_dispatch | workflow_dispatch / refs/heads/main | PASS 105/105 (4.161s) | PASS 30/30 (1.495s) | Không đổi |
+
+Matrix chạy Ubuntu 24.04/Python 3.12 trong Linux container, non-root UID:GID 10001:10001.
+Không mount Docker socket, AWS config, kubeconfig hoặc credentials; source-only snapshot
+không chứa audit/ignored inputs/history. Tổng 675 test executions, 0 failures/errors/
+skips; matrix container exit 0. Đây là runtime tests local, chưa phải GitHub PR run thật.
+
+Chạy thêm trên Windows/Python 3.10 với ambient PR: app/tooling 105/105 (103.211s), Monitoring
+30/30 (6.053s), 0 failures/errors/skips, có cùng process/network fence. Contracts validate.py
+cũng pass 11 objects và hai workflow contracts. AST/diff checks pass; tất cả production
+scripts/workflows, IAM/Terraform/locks, Monitoring và audit so với HEAD giữ nguyên.
+
+Lệnh chạy lại local (chỉ test harness, không đặt env trong workflow):
+
+```powershell
+python -B k8s-manifests/tests/run_context_matrix.py --log-dir "$env:TEMP/nt548-context-matrix"
+```
+
+```bash
+python -B k8s-manifests/tests/run_context_matrix.py --log-dir /tmp/nt548-context-matrix
+```
+
+Log trước/sau và JSON từng suite được giữ ngoài repo ở thư mục TEMP của phiên kiểm tra.
+Không chạy lại AWS/deploy, Terraform hoặc Docker semantics đã pass vì source của các
+phần đó không đổi. Giữ các bằng chứng và giới hạn của đợt trước trong các mục bên dưới.
+Cần commit/push/rerun PR để xác nhận cả ba workflow thật trên GitHub.
+
+## Bản ghi các đợt kiểm tra trước
+
 ## Sửa tương thích CI Linux — 04/12/2026
 
 Baseline `a92c0be` đã có checksums Windows/Linux cho cả hai provider lock files. Đợt

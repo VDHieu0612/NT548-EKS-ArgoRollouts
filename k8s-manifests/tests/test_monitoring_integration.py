@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from common import ROOT, documents
 from bootstrap_monitoring import bootstrap
+from github_fixture import github_environment
 import monitoring_runtime as mon
 
 
@@ -219,7 +220,7 @@ class DeploymentSequenceTests(unittest.TestCase):
             calls.append(args)
             return ""
         with ExitStack() as stack:
-            stack.enter_context(patch.dict(cloud.os.environ, {"GITHUB_REF": ""}))
+            stack.enter_context(github_environment())
             stack.enter_context(patch.object(cloud, "latest_tree", return_value=nullcontext(ROOT)))
             stack.enter_context(patch.object(cloud, "cluster", return_value=nullcontext(kube)))
             stack.enter_context(patch.object(cloud, "run", side_effect=command))
