@@ -1,155 +1,80 @@
-# Implementation — Terraform dev thống nhất và CI/CD OIDC
+# Implementation — tích hợp Monitoring với Terraform dev và CI/CD OIDC
 
-Cập nhật 04/12/2026. Thực hiện thay đổi local theo yêu cầu nhóm, không thao tác AWS,
-GitHub Settings, state migration hoặc push/merge. Audit có sẵn giữ nguyên.
+Cập nhật 04/12/2026 (Asia/Saigon). Đã merge local `origin/main` vào
+`feat/eks-argo-rollouts-cicd`, không merge vào main hoặc push. Các sửa bổ sung bên dưới
+đang ở working tree để review; chưa tạo commit bổ sung, chưa thao tác AWS/GitHub Settings.
 
-## 1. Thay đổi và lý do
+## 1. Baseline và kết quả merge
 
-| Nhóm | Thay đổi cuối | Lý do |
-|---|---|---|
-| Terraform | Từ dev gộp + feature riêng thành dev/core + dev/addons | Một cluster/state set chung, tái dùng cấu hình đã cải tiến |
-| Network/ECR | Giữ 10.0.0.0/16, subnet .1/.2/.10/.20 /24 và nt548/backend/frontend | Giữ interface nhóm đã chốt; giữ frontend/backend index cũ |
-| IAM/OIDC | Hai roles, policies và boundaries riêng; exact repo/Environment/audience | Không dùng role kết hợp hoặc phát hành AWS credentials thủ công |
-| EKS/RBAC | Provisioner admin; chỉ Deployer group nt548-deployer, Publisher không entry | Tách build/publish khỏi quyền cluster |
-| CI/CD | Feature/PR checks-only; main publish/deploy, đúng hai dev Environments | Public repo chỉ được cấp cloud quyền trong luồng được bảo vệ |
-| Writer | Không Environment; MANIFEST_PUSH_ENABLED độc lập publish | Hỗ trợ main required PR mà không nới protection |
-| Concurrency | Cùng group nt548-dev-app ở hai deploy jobs | Không apply chung resources đồng thời; reconcile latest cả hai apps |
-| IAM cá nhân | Retarget policies/helper sang dev, bỏ issuer/boundary chung | Không để tooling đi kèm còn triển khai kiến trúc feature cũ |
-| Kiểm tra | Terraform mock tests, IAM negative cases, workflow mutation tests, infra CI | Xác minh kiến trúc mới và giữ regression guards |
-| Tài liệu | Cập nhật các tài liệu hiện có; runbook chứa Settings/triển khai/destroy | Một nguồn hướng dẫn vận hành nhất quán |
+- Trước merge: HEAD `05f6d412d502f6c1d346c4f099990647751b7618`, tracked tree sạch.
+- `origin/main`: `8675abe677ab5bb259f4d5304779d9af5d4a7f9a`, đã đối chiếu bằng
+  `git ls-remote`, không pull/rebase/stash.
+- Merge commit: `ef4249631f3a675d84c32c3f5d11bbca86436f73`, hai parents là các SHA trên.
+  Git tự ghép `validate.py`, không có conflict cần resolve thủ công. Regression kiểm tra
+  cả analysis contract và các rules Dev/OIDC; không lấy nguyên validator từ một phía.
+- `CI_CD_ARCHITECTURE_AUDIT.md` giữ untracked và nguyên nội dung. SHA256:
+  `6133ac1034c116a816a450a2612dc480cb4f1255323f6e326c55a854bdf72ded`.
 
-## 2. Cải tiến giữ lại
+## 2. Kiến trúc giữ nguyên
 
-- Core/Add-ons tách; locks/provider/chart pins, timeout/wait, Grafana sensitive input
-  tối thiểu 12 ký tự/YAML encoding; bỏ default password từ dev cũ.
-- Account allowlist, IAM principal validation, API CIDRs explicit, AL2023 AMD64 private
-  nodes, bootstrap creator admin tắt và Access Entries có quyền rõ ràng.
-- VPC fixes cho single/multi/no-NAT; ECR immutable, scan, SHA retention và không force_delete.
-- Namespace/RBAC do Add-ons quản lý, CI không tạo quyền/đọc Secrets; mỗi role có boundary.
-- Source SHA archive build loại env/runtime data, immutable-tag refusal, repository receipt.
-- Writer edit một scalar, giữ comments/CRLF, ancestry/stale/dirty checks, race retry,
-  no-diff và branch protection fail rõ; không force push.
-- Render/preflight/network/controller/RBAC/LB checks, server dry-run, paused/aborted
-  revision guard, seed khi rỗng, wait revision/public smoke, promotion/rollback thủ công.
-- Backend Canary 10/30/60/100, frontend manual Blue-Green, history và preview bridge;
-  Jest false-green/seed boundaries và schema validation không skip custom resources.
+Core/Add-ons ở `terraform/environments/dev`, một cluster `nt548-dev-cluster`, VPC
+`10.0.0.0/16`, ECR `nt548/backend`/`nt548/frontend`. Không đổi version, CIDR, IAM trust,
+OIDC roles/boundaries, EKS Access Entries hoặc AWS policies. Publisher/Deployer vẫn tách;
+chỉ hai Environments `dev-publish`/`dev-deploy`, cloud main-only. PR/feature chỉ checks.
+Ba gates, concurrency `nt548-dev-app`, cancellation guard, immutable SHA, manifest writer
+không Environment và fallback publish → reviewed PR → deploy-existing đều được giữ.
 
-Không đổi app/Dockerfiles hoặc tự tạo AnalysisTemplate/Argo CD. Manifests giữ tokens
-bootstrap; renderer/writer dựng image đúng nt548/* nên không cần hardcode account/SHA.
+Backend giữ Canary 10/30/60/100 và manual pauses; frontend giữ manual Blue-Green/preview.
+Analysis backend chạy background từ `startingStep: 1`, template `success-rate`, arg
+`service-name: backend-canary`. Argo controller có thể abort; CI không tự promote/undo.
+Abort không revert desired image trong Git.
 
-## 3. State và quyền cần người vận hành xác nhận
+## 3. Phần tích hợp bổ sung
 
-Không thấy state tại các đường dẫn chuẩn cũ/mới trong checkout, nhưng AWS và state ngoài
-repo chưa được xác minh. Không có migration/import/state commands hoặc cleanup. Hiếu
-cần xác nhận ownership trước plan mới; giữ tên ECR không giữ images sau recreate. Core
-cần admin IAM/OIDC/access; Add-ons cần provisioner quản trị Kubernetes và mạng runner
-phải nằm trong CIDRs được duyệt. Existing account-wide OIDC provider dùng input ARN,
-không nhận ownership tự động. Nếu từng dùng default Grafana password cũ, operator cần
-đổi password trong môi trường thực bằng quy trình bảo mật của nhóm.
-
-[RUNBOOK](RUNBOOK.md) chứa đầy đủ bảng GitHub Settings (name/location/output/purpose/
-recreate), branch restrictions, workflow permissions, required-PR writer fallback,
-thứ tự Core → Add-ons → bootstrap → deploy-existing → release/demo và app → Add-ons/LB
-→ Core destroy. [TEST_REPORT](TEST_REPORT.md) ghi kết quả local và AWS NOT RUN.
-
-## Final review bổ sung
-
-- .gitignore: sửa pattern tfvars có inline comment, bảo vệ env variants/plan files và
-  giữ examples/locks; regression tests không tạo secret files hoặc thay Git index.
-- cloud.py: thêm diagnostic DNS/TCP443/TLS verified trước kubectl; không đổi networking.
-- Hai deploy jobs đổi always() sang !cancelled(), chặn tiếp tục deploy run đã hủy nhưng
-  vẫn giữ deploy-existing khi manifest skip; có negative contract regression.
-- Infra CI thêm path .gitignore và test ignore rules. Toàn bộ Python regression hiện
-  76 tests; Terraform validate và 10 mock tests, IAM 55 cases/lint pass lại sau review.
-- RUNBOOK bổ sung so sánh networking, phương án demo public+private API với CIDR do
-  owner phê duyệt, Settings cuối, timeout troubleshooting và EKS extended-support cost.
-- TEST_REPORT ghi secret scan đã che giá trị và lịch sử default Grafana; PROGRESS ghi
-  checklist Monitoring. Không tích hợp hoặc sửa file Monitoring của Minh.
-- Source có thể commit độc lập sau review; deploy thật còn các prerequisites account/
-  state/network/Settings/budget/credential rotation trong runbook.
-
-## 4. Danh sách file của lần bàn giao
-
-Danh sách bên dưới lấy từ working tree so với HEAD, phân biệt thêm/sửa/xóa; các cặp
-source Terraform cũ/mới là chuyển vị trí có chỉnh nội dung, chưa stage nên Git hiển thị
-D/A. Không liệt kê audit untracked đã có trước phiên này. Không bao gồm ignored
-state/inputs/runtime reports; những file đó không được coi là source bàn giao.
-
-| Trạng thái | File |
+| File/nhóm | Thay đổi và mục đích |
 |---|---|
-| Sửa | `.github/workflows/ci-backend.yml` |
-| Sửa | `.github/workflows/ci-frontend.yml` |
-| Sửa | `.gitignore` |
-| Sửa | `AGENT_IMPLEMENTATION_GUIDE.md` |
-| Sửa | `README.md` |
-| Sửa | `iam-personal/HUONG_DAN.txt` |
-| Sửa | `iam-personal/build_policies.py` |
-| Sửa | `iam-personal/policies/bootstrap-eks-access-ADMIN-ONLY.json` |
-| Sửa | `iam-personal/policies/bootstrap-iam-ADMIN-ONLY.json` |
-| Xóa | `iam-personal/policies/ci-credential-issuer.json` |
-| Sửa | `iam-personal/policies/ci-deployer.json` |
-| Sửa | `iam-personal/policies/ci-publisher.json` |
-| Xóa | `iam-personal/policies/ci-role-boundary.json` |
-| Sửa | `iam-personal/policies/cleanup-ecr-images-ADMIN-ONLY.json` |
-| Sửa | `iam-personal/policies/provisioner-eks-ecr.json` |
-| Sửa | `iam-personal/policies/provisioner-guardrails.json` |
-| Sửa | `iam-personal/policies/provisioner-network.json` |
-| Sửa | `iam-personal/policies/provisioner-read.json` |
-| Sửa | `iam-personal/prepare_personal.py` |
-| Sửa | `iam-personal/trust/ci-role-trust.example.json` |
-| Sửa | `iam-personal/validate_policies.py` |
-| Sửa | `k8s-manifests/access/iam-deployer.example.json` |
-| Sửa | `k8s-manifests/access/iam-publisher.example.json` |
-| Sửa | `k8s-manifests/config/ci-request.json` |
-| Xóa | `k8s-manifests/config/environment.feature.example.json` |
-| Sửa | `k8s-manifests/docs/IMPLEMENTATION.md` |
-| Sửa | `k8s-manifests/docs/PROGRESS_AND_NEXT_STEPS.md` |
-| Sửa | `k8s-manifests/docs/RUNBOOK.md` |
-| Sửa | `k8s-manifests/docs/TERRAFORM_PROPOSAL.md` |
-| Sửa | `k8s-manifests/docs/TEST_REPORT.md` |
-| Sửa | `k8s-manifests/scripts/branch_policy.py` |
-| Sửa | `k8s-manifests/scripts/cloud.py` |
-| Sửa | `k8s-manifests/scripts/common.py` |
-| Xóa | `k8s-manifests/scripts/prepare_lab.py` |
-| Sửa | `k8s-manifests/scripts/read_request.py` |
-| Xóa | `k8s-manifests/scripts/refresh_feature_secrets.py` |
-| Sửa | `k8s-manifests/tests/test_branch_policy.py` |
-| Sửa | `k8s-manifests/tests/test_contracts.py` |
-| Sửa | `k8s-manifests/tests/test_git_writer.py` |
-| Sửa | `k8s-manifests/tests/update_image.py` |
-| Sửa | `k8s-manifests/tests/validate.py` |
-| Xóa | `terraform/environments/dev/.terraform.lock.hcl` |
-| Xóa | `terraform/environments/dev/main.tf` |
-| Xóa | `terraform/environments/dev/outputs.tf` |
-| Xóa | `terraform/environments/dev/providers.tf` |
-| Xóa | `terraform/environments/dev/variables.tf` |
-| Xóa | `terraform/environments/feature/addons/.terraform.lock.hcl` |
-| Xóa | `terraform/environments/feature/addons/access.tf` |
-| Xóa | `terraform/environments/feature/addons/main.tf` |
-| Xóa | `terraform/environments/feature/addons/providers.tf` |
-| Xóa | `terraform/environments/feature/core/.terraform.lock.hcl` |
-| Xóa | `terraform/environments/feature/core/iam.tf` |
-| Xóa | `terraform/environments/feature/core/main.tf` |
-| Xóa | `terraform/environments/feature/core/outputs.tf` |
-| Xóa | `terraform/environments/feature/core/providers.tf` |
-| Xóa | `terraform/environments/feature/core/variables.tf` |
-| Sửa | `terraform/modules/eks/outputs.tf` |
-| Thêm | `.github/workflows/ci-infrastructure.yml` |
-| Thêm | `iam-personal/policies/ci-deployer-boundary.json` |
-| Thêm | `iam-personal/policies/ci-publisher-boundary.json` |
-| Thêm | `k8s-manifests/scripts/prepare_dev.py` |
-| Thêm | `k8s-manifests/tests/check_terraform.py` |
-| Thêm | `k8s-manifests/tests/test_endpoint_probe.py` |
-| Thêm | `k8s-manifests/tests/test_iam.py` |
-| Thêm | `k8s-manifests/tests/test_secret_ignores.py` |
-| Thêm | `terraform/environments/dev/addons/.terraform.lock.hcl` |
-| Thêm | `terraform/environments/dev/addons/access.tf` |
-| Thêm | `terraform/environments/dev/addons/main.tf` |
-| Thêm | `terraform/environments/dev/addons/providers.tf` |
-| Thêm | `terraform/environments/dev/core/.terraform.lock.hcl` |
-| Thêm | `terraform/environments/dev/core/iam.tf` |
-| Thêm | `terraform/environments/dev/core/main.tf` |
-| Thêm | `terraform/environments/dev/core/outputs.tf` |
-| Thêm | `terraform/environments/dev/core/providers.tf` |
-| Thêm | `terraform/environments/dev/core/tests/architecture.tftest.hcl` |
-| Thêm | `terraform/environments/dev/core/variables.tf` |
+| `bootstrap_monitoring.py` | Provisioner render ServiceMonitor + AnalysisTemplate + dashboard ConfigMap; mặc định chỉ xuất YAML local. Explicit server dry-run toàn bộ trước apply |
+| `monitoring_runtime.py`, `cloud.py` | Preflight đọc source/live spec và Prometheus; sau app Ready/public smoke kiểm scrape, metrics và bằng chứng analysis có traffic |
+| `access/eks-deployer-rbac.yaml` | GET đúng tên SM/AT ở app; Role/Binding ở monitoring chỉ GET proxy một Prometheus Service. Không cấp tạo Monitoring, đọc Secrets hoặc admin |
+| `terraform/environments/dev/addons/access.tf` | RBAC chờ Helm Prometheus tạo namespace monitoring. Custom Monitoring resources không đưa vào Terraform plan ban đầu |
+| `ci-infrastructure.yml` | Thêm monitoring/app manifests/access/backend instrumentation vào path filters; chạy toàn bộ Python regression, Monitoring schemas/unit tests/promtool/k6. Workflow vẫn contents:read, không Environment/OIDC |
+| `schema_check.py` | Strict schemas cho RBAC và dashboard ConfigMap, giữ hai Rollouts/CRD pin |
+| Monitoring validators/tests | Bắt duplicate YAML keys, bắt buộc analysis đã tích hợp, sửa fixture từng chèn analysis trùng; thêm missing-data/current-revision scenarios |
+| `test_monitoring_integration.py` | Bootstrap ordering, no-write khi preflight fail, scoped RBAC, no-traffic/NaN/old measurement/gap/revision change, analysis failure và deploy sequence |
+| README/runbook/report/progress | Ownership, thứ tự bootstrap/cleanup, giới hạn background analysis và acceptance cần operator |
+
+15 file từ main gồm Monitoring source/tests/docs và ba thay đổi ở rollout/services/
+validate.py. Canonical `success-rate-analysis.yaml`, `servicemonitor.yaml`, dashboard
+JSON và k6 script được giữ nguyên so với main. Patch tích hợp là artifact lịch sử, không áp lại.
+
+## 4. Kết luận review PromQL
+
+Query gốc trả 1 khi thiếu toàn bộ request metrics, scrape mất, chưa có traffic, chỉ có
+health probes hoặc rate 0/0. Đây là fallback đã có của Minh, không chứng minh canary khỏe.
+Guard tử số `or on() vector(0)` vẫn cần để 100% 5xx trả 0. Giữ nguyên ngưỡng 0.95,
+interval 1m, failureLimit 1, window 2m và logic gốc; chưa có căn cứ baseline để đổi chúng.
+
+Ngoài rollout, backend-canary có thể scrape cùng stable Pods. Dữ liệu stable cũ còn trong
+range 2m sau đổi selector, vì template lọc Service, không lọc revision. CI bổ sung kiểm
+RPS theo `rollouts_pod_template_hash` hiện tại và chờ measurement Successful sau ít nhất
+một window 2m kể từ khi thấy traffic revision đó. Mất target/series/traffic hoặc đổi
+revision/AnalysisRun sẽ reset window. Không coi `vector(1)` là evidence. Timeout 5m fail
+job, hướng dẫn tạo tải được duyệt và chạy lại deploy-existing, không tự đổi state rollout.
+
+V1/rollout đã Healthy chỉ xác nhận targets UP và có request metrics; không tuyên bố có
+pending canary analysis. Với Canary đang pause, một measurement hợp lệ chưa chứng minh
+AnalysisRun hoàn tất: background tiếp tục chạy và có thể fail sau khi job xanh. Người
+vận hành phải duy trì tải và kiểm tra từng bước trước promote.
+
+## 5. Ownership và giới hạn
+
+Hiếu/admin quản lý Core; provisioner quản lý Add-ons/RBAC rồi chạy Monitoring bootstrap.
+Minh sở hữu query/ngưỡng/dashboard/load tools; CI/CD dùng source đã review, không sửa
+chính sách Monitoring. Deployer chỉ reconcile 6 file app và đọc Monitoring. Grafana
+sidecar import ConfigMap cùng namespace; dashboard JSON không được kubectl apply trực tiếp.
+Prometheus được đọc qua Kubernetes Service proxy, cần API-server-to-Pod connectivity;
+không public endpoint, không thêm tunnel hay sửa SG/CIDR.
+
+Các tests local và hạn chế được ghi trong [TEST_REPORT](TEST_REPORT.md). Cloud acceptance,
+account/state/network/Settings, chi phí EKS và credential rotation lịch sử vẫn cần
+operator theo [RUNBOOK](RUNBOOK.md). Source integration không đồng nghĩa E2E VERIFIED.

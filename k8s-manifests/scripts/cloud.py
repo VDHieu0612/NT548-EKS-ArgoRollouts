@@ -21,6 +21,7 @@ from common import ROOT, SHA, FILES, aws_identity, config, documents, image_sha,
 from branch_policy import profile, validate_cluster
 from git_writer import latest_tree
 from render import render
+from monitoring_runtime import monitoring_preflight, monitoring_evidence
 
 
 def endpoint_probe(state):
@@ -142,7 +143,7 @@ def cluster(cfg):
         yield kube
 
 
-def preflight(kube):
+def preflight(kube, root=ROOT):
     # Namespace/controller installation remains owned by infrastructure admins.
     kube("get", "namespace", "app")
     crd = json.loads(kube("get", "crd", "rollouts.argoproj.io", "-o", "json"))
@@ -177,7 +178,8 @@ def preflight(kube):
             allowed = False
         if not allowed:
             raise ValueError(f"Missing Kubernetes authorization: {verb} {resource} in app.")
-    print("Preflight passed: AWS account, endpoint/API, authorization, node architecture and existing controllers.")
+    monitoring_preflight(kube, root)
+    print("Preflight passed: AWS account, endpoint/API, authorization, node architecture, controllers and Monitoring prerequisites.")
 
 
 def current_rollout(kube, component):
@@ -254,7 +256,7 @@ def deploy(cfg):
         rendered = render(cfg, tree)
         target_head = run(["git", "rev-parse", "HEAD"], cwd=tree)
         with cluster(cfg) as kube, tempfile.TemporaryDirectory(prefix="nt548-rendered-") as temp:
-            preflight(kube)
+            preflight(kube, tree)
             for component, relative in (("backend", FILES[-2]), ("frontend", FILES[-1])):
                 desired = documents(rendered[relative])[0]
                 image = next(c["image"] for c in desired["spec"]["template"]["spec"]["containers"] if c["name"] == component)
@@ -282,6 +284,7 @@ def deploy(cfg):
             for component in ("backend", "frontend"):
                 wait_revision(kube, component)
             public_smoke(kube)
+            monitoring_evidence(kube)
             print("Applied latest source-branch manifests. Canary steps and Blue-Green promotion remain manual.")
 
 

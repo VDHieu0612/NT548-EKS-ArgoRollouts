@@ -22,6 +22,9 @@ phiên chỉnh sửa chỉ chạy kiểm tra local, không apply/destroy/push ha
 Core quản lý VPC/NAT, ECR, EKS/nodes, IAM/OIDC và EKS Access Entries. Add-ons quản lý
 Helm controllers/monitoring, namespace và RBAC. Application jobs chỉ quản lý ứng dụng.
 Không có Argo CD: Actions chủ động apply, Argo Rollouts quản lý các revision sau đó.
+Provisioner sở hữu ServiceMonitor `app/backend`, AnalysisTemplate `app/success-rate`
+và dashboard ConfigMap `monitoring/nt548-backend-rollout-dashboard`. Minh quản lý
+source query/ngưỡng/dashboard; application Deployer chỉ đọc Monitoring và apply app.
 
 Hai role `nt548-dev-publisher`/`nt548-dev-deployer` chỉ trust web identity của đúng
 repository và Environment tương ứng, audience `sts.amazonaws.com`, session một giờ.
@@ -128,6 +131,44 @@ kube-prometheus-stack 61.3.2. Namespace/RBAC do Terraform quản lý; không app
 chúng từ application pipeline. State/plan có thể chứa Grafana password dù marked sensitive.
 Không commit/chụp/chia sẻ state, plan, kubeconfig hay secret values.
 
+### 4.1. Bootstrap Monitoring trước app
+
+Sau Add-ons, provisioner kiểm CRDs `servicemonitors.monitoring.coreos.com` và
+`analysistemplates.argoproj.io`, namespace app/monitoring, Prometheus và RBAC mới. RBAC
+do Terraform quản lý, chờ Helm Prometheus tạo namespace monitoring. Không đưa SM/AT
+vào first Terraform plan: depends_on Helm không tự giải quyết discovery CRD khi plan.
+
+Các lệnh dưới đây là hướng dẫn cho operator có quyền, chưa chạy lên AWS trong phiên này:
+
+```powershell
+$monitorConfig = Join-Path $env:TEMP 'nt548-dev-monitoring.json'
+terraform -chdir=terraform/environments/dev/core output -json deployment_config |
+  Set-Content -Encoding utf8 $monitorConfig
+# Mặc định chỉ render YAML local, không AWS/kubectl.
+python -B k8s-manifests/scripts/bootstrap_monitoring.py
+# Sau review, dùng session provisioner đúng account/cluster:
+python -B k8s-manifests/scripts/bootstrap_monitoring.py --config $monitorConfig --server-dry-run
+python -B k8s-manifests/scripts/bootstrap_monitoring.py --config $monitorConfig --apply
+```
+
+Helper kiểm account/cluster/tags/version/network qua cloud.cluster, dùng kubeconfig tạm;
+server dry-run cả ba objects trước bất kỳ apply nào. Thứ tự SM → AT → dashboard ConfigMap,
+đều sau CRDs và trước deployment app. Không tạo namespace/CRDs/IAM. Dashboard JSON là
+source duy nhất, được bọc ConfigMap `grafana_dashboard=1`, không apply JSON trực tiếp.
+Provisioner kiểm Grafana sidecar đã import đủ 12 panels; CI không cần credential Grafana.
+
+Deployer chỉ thêm GET `app/backend` ServiceMonitor, `app/success-rate` AnalysisTemplate,
+và GET `services/proxy` với resourceName
+`http:prometheus-kube-prometheus-prometheus:9090` ở monitoring. Không cấp quyền tạo/sửa
+SM/AT/dashboard, Secrets hoặc cluster-admin. Quyền proxy cho phép GET HTTP API trên
+Service đó, gồm metrics của cluster; owner cần review quyền đọc dữ liệu này. Nó không
+public Prometheus, không thêm IAM role/Environment/Variable/secret. API server phải tới
+được Prometheus Pod port 9090; kiểm connectivity/NetworkPolicy thực tế, không tự mở SG.
+
+Preflight trước app so sánh SM/AT live với source, chặn drift/dry-run/count-limited
+analysis và kiểm Prometheus query API. Chưa yêu cầu app scrape ở bước này để V1 bootstrap
+không deadlock. Targets UP và request/analysis evidence kiểm sau app Ready/public smoke.
+
 ## 5. Danh sách GitHub Settings gửi Hiếu
 
 Chỉ tạo hai Environments. Các giá trị chung đặt ở Repository Variables vì job writer
@@ -153,6 +194,7 @@ GitHub. URI rỗng có thể được suy ra đúng account/nt548, nhưng nên c
 để chủ repo kiểm tra cấu hình rõ ràng.
 
 Secrets cần thêm cho Actions: **không có**. `GITHUB_TOKEN` được GitHub cấp tự động.
+Tích hợp Monitoring không thêm Environment, Variable hoặc secret GitHub.
 Không dùng `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, PAT hay CI
 credential issuer. Grafana password chỉ là input bảo mật của operator, không phải
 Actions secret. Chủ repo dọn secrets/Environments cũ sau khi xác nhận không workflow khác
@@ -223,8 +265,30 @@ một Canary/Blue-Green đang pause; guard chặn thay revision đang pause/abor
 
 Deploy: kiểm tra account/ref/cluster/tags/network/RBAC/controller/LB → render → kiểm tra
 hai SHA tồn tại trên ECR → server dry-run toàn bộ → Mongo/Services/Ingress → DB Ready,
-seed khi collection rỗng → Rollouts Ready/Healthy hoặc pause chủ ý → public HTML/API smoke.
+seed khi collection rỗng → Rollouts Ready/Healthy hoặc pause chủ ý → public HTML/API smoke
+→ Monitoring evidence. Monitoring bootstrap mục 4.1 là bước riêng của provisioner;
+operation bootstrap trên Actions chỉ publish/writer images, không cài Monitoring.
 Không tự cài controller, promote, clear pause hoặc undo.
+
+Preflight yêu cầu Monitoring có trước, kể cả release chỉ frontend, vì deploy job reconcile
+cả hai components. Thiếu template/ServiceMonitor/API quyền đọc sẽ fail trước app apply.
+Sau apply, evidence có timeout 5 phút. Cả backend-stable/backend-canary phải có targets
+UP và request series ngoài /health. V1/rollout Healthy không có pending analysis thì
+chỉ xác nhận scrape/request metrics, không tuyên bố canary đã được kiểm thử.
+
+Với Canary đang pause, cần RPS > 0 trên revision hiện tại (label
+`rollouts_pod_template_hash`), duy trì qua một window 2 phút và có measurement success-rate
+Successful sau window đó. Mất target/series/traffic, đổi revision/AnalysisRun sẽ reset
+window. Phải khởi động tải demo được duyệt ngay khi app/LB sẵn sàng, giữ liên tục khi
+release V2; xem monitoring/README.md mục 5. Không có traffic hoặc quá hạn thì job fail,
+operator kiểm rollout rồi retry deploy-existing cùng desired state; không tự promote/undo.
+Một request public smoke không thay cho tải canary liên tục.
+
+Template vẫn giữ fallback vector(1) khi không có dữ liệu, interval 1m, window 2m,
+threshold 0.95 và failureLimit 1. CI evidence ngăn lấy fallback làm chứng cứ, không biến
+controller thành fail-closed. Query Service-scoped có thể còn dữ liệu stable cũ trong
+window 2m sau đổi selector; vì vậy CI kiểm current revision và chờ full window. Không
+claim tỷ lệ weight từ replica count, hoặc AnalysisRun hoàn tất từ một measurement pass.
 
 ## 7. Khi main bắt buộc PR hoặc writer thất bại
 
@@ -260,9 +324,13 @@ kubectl argo rollouts promote backend -n app
 Không dùng `--full` khi cần minh chứng từng bước. V1 có thể bỏ qua Canary steps. Tỷ lệ
 traffic cần đo request và map upstream Pod/revision hoặc metrics thật; annotation/replica
 count không chứng minh tỷ lệ. Backend có /health với APP_VERSION, public /api/health
-không tồn tại. Nhánh hiện tại chưa tích hợp AnalysisTemplate/ServiceMonitor đã có trên
-origin/main; checklist tích hợp nằm trong PROGRESS_AND_NEXT_STEPS.md. Demo hiện tại
-giữ manual rollout; auto-analysis/auto-abort chưa được chứng minh trên cluster.
+không tồn tại. AnalysisTemplate/ServiceMonitor đã tích hợp source; patch trong
+monitoring/docs là artifact lịch sử, không áp lại. Background analysis bắt đầu tại
+pause sau 10%, chạy tiếp sau khi CI evidence pass và có thể fail về sau. Duy trì tải,
+kiểm measurement/AnalysisRun và targets trước mỗi promote; không promote hết trong khi
+job đang thu evidence. Auto-abort chưa được chứng minh trên cluster thật. Không có
+traffic/mất metrics có thể khiến template pass mặc định, cần Minh/owner chốt policy
+nếu muốn thay fallback. Frontend không có metrics analysis; manual Blue-Green giữ nguyên.
 
 Frontend V2: active giữ V1, preview V2, promote thủ công. Preview gọi API qua bridge:
 
@@ -290,6 +358,9 @@ Chỉ owner thực hiện sau duyệt tác động và kiểm tra đúng account
 2. Operator quản trị xóa application resources trong namespace app theo manifests đã render;
    việc xóa MongoDB làm mất emptyDir demo data. Không xóa namespace trước Add-ons: Terraform
    đang sở hữu namespace/RBAC. Kiểm tra finalizers và tài nguyên app còn lại.
+   Sau khi Rollouts/AnalysisRuns không còn cần template, provisioner xóa đúng SM
+   `app/backend`, AT `app/success-rate` và ConfigMap dashboard nêu ở mục 4.1 trước khi
+   gỡ Add-ons/CRDs. Không xóa toàn bộ monitoring namespace hoặc objects dùng chung.
 3. Plan destroy rồi destroy **Add-ons** bằng đúng input Grafana/account/state. Helm gỡ
    ingress Service; chờ AWS LoadBalancer/ENI/SG liên quan được dọn trước Core.
 4. Plan destroy rồi destroy **Core** bằng phiên quản trị IAM/access, đúng input/state.
@@ -325,6 +396,10 @@ Kết quả local nằm trong [TEST_REPORT.md](TEST_REPORT.md). Chưa chạy AWS
 OIDC thật, GitHub workflows, ECR push, EKS dry-run/apply, traffic hay rollback thật.
 Operator cần thu minh chứng account/core/addons, negative role/PR/feature cases, ECR SHA,
 manifest PR/writer, preflight/dry-run/smoke, Canary traffic, Blue-Green/rollback và cleanup.
+Toàn bộ frontend Jest đã chạy thêm trong lần tích hợp: 6/7 pass, một assertion sau lọc
+Nature mong 5 cards nhưng nhận 3 với fixture/API local. App/test giữ nguyên; Thanh/owner
+cần thống nhất expectation/fixture. Production build pass; xem TEST_REPORT để phân biệt
+lỗi app có sẵn với các checks Terraform/CI/CD/Monitoring hiện đang pass.
 
 Giữ các pin đã có để tái sử dụng cấu hình được kiểm thử; ingress-nginx retirement vẫn là
 giới hạn của demo, cần quyết định migration controller riêng cho dùng lâu dài. Không
@@ -412,10 +487,10 @@ Nguồn chính thức dùng trong review:
 ## 12. Điều kiện commit và điều kiện deploy
 
 Final review cho phép kết luận về source local, không thay cho acceptance trên AWS.
-Sau các kiểm tra trong TEST_REPORT.md, phần dev/OIDC có thể được commit độc lập; không
-cần tích hợp Monitoring trước commit này. Người dùng chọn đúng source trong danh sách
-IMPLEMENTATION.md; audit untracked có sẵn là artifact riêng, không mặc định stage tất cả.
-Agent không stage/commit/push hoặc tích hợp origin/main trong lượt này.
+Dev/OIDC đã commit `05f6d41`; main Monitoring `8675abe` đã merge local vào feature bằng
+`ef42496`. Các sửa tích hợp bổ sung và tài liệu đang ở working tree để review/commit
+có chọn lọc; audit untracked có sẵn là artifact riêng, không mặc định stage tất cả.
+Không tạo commit bổ sung/push hoặc merge feature vào main trong phiên này.
 
 Trước push/triển khai thực cần operator xử lý:
 
@@ -426,5 +501,5 @@ Trước push/triển khai thực cần operator xử lý:
 - Chốt phí EKS 1.34 extended support hoặc kế hoạch nâng cấp được review riêng.
 - Hiếu cấu hình/kiểm chứng bảng GitHub Settings mục 5, branch protection và đường writer
   trực tiếp hoặc publish → PR review → deploy-existing; chưa kiểm tra Settings account thật.
-- Thực hiện Core/Add-ons và cloud acceptance có kiểm soát; checklist Monitoring chỉ áp
-  dụng ở giai đoạn tích hợp sau, không tự triển khai/sửa file Monitoring hiện tại.
+- Thực hiện Core/Add-ons/RBAC, provisioner Monitoring bootstrap và cloud acceptance
+  có kiểm soát theo checklist PROGRESS_AND_NEXT_STEPS.md; chưa E2E VERIFIED.

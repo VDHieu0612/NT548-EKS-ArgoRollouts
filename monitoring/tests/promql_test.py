@@ -24,8 +24,10 @@ import yaml
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "load-testing"))
+sys.path.insert(0, str(HERE.parents[1] / "k8s-manifests/scripts"))
 from validate_monitoring import DASHBOARD, ROOT, TEMPLATE, load_yaml, resolve  # noqa: E402
 import traffic_split  # noqa: E402
+from monitoring_runtime import canary_rate_query  # noqa: E402
 
 CANARY_SVC, STABLE_SVC = "backend-canary", "backend-stable"
 
@@ -58,6 +60,16 @@ def scenarios(q, share):
          [stable("0+75x40", "500"), stable("0+75x40"), series(CANARY_SVC, "0+15x40")], [(q, "5m", one)]),
         ("4xx is not an error -> 1.0", [series(CANARY_SVC, "0+15x40"), series(CANARY_SVC, "0+15x40", "404")], [(q, "5m", one)]),
         ("no canary traffic yet -> 1 via or vector(1) (no false rollback)", [stable("0+15x40")], [(q, "5m", one)]),
+        ("all metrics absent (including missing ServiceMonitor) -> fallback 1, not health evidence", [], [(q, "5m", one)]),
+        ("target DOWN with no request metrics -> fallback 1, CI must reject missing scrape evidence",
+         [{"series": 'up{namespace="app",service="backend-canary"}', "values": "0+0x40"}], [(q, "5m", one)]),
+        ("target UP but no application traffic metrics -> fallback 1, CI must require real request series",
+         [{"series": 'up{namespace="app",service="backend-canary"}', "values": "1+0x40"}], [(q, "5m", one)]),
+        ("request counter exists but no traffic -> fallback 1, not measured canary success",
+         [series(CANARY_SVC, "100+0x40")], [(q, "5m", one)]),
+        ("CI evidence must not count old stable revision traffic under the canary Service",
+         [stable("0+135x40", service=CANARY_SVC), series(CANARY_SVC, "100+0x40")],
+         [(canary_rate_query("canaryhash"), "5m", zero)]),
         ("only /health probes on canary -> 1", [series(CANARY_SVC, "0+60x40", route="/health")], [(q, "5m", one)]),
         ("canary traffic stopped (0/0 = NaN) -> 1, not NaN", [series(CANARY_SVC, "0+15x20 300+0x20")], [(q, "9m", one)]),
         ("traffic share de-duplicated: stable Pod scraped via both Services, canary 10%",
@@ -89,6 +101,7 @@ def build(root, workdir):
                 share = expr
     for name, expr in traffic_split.queries("app", "1m").items():
         rules.append({"record": f"nt548:traffic_split_{name}", "expr": expr})
+    rules.append({"record": "nt548:ci_canary_rps", "expr": canary_rate_query("canaryhash")})
     (workdir / "syntax-rules.yaml").write_text(yaml.safe_dump({"groups": [{"name": "nt548", "rules": rules}]}, sort_keys=False), encoding="utf8")
     (workdir / "empty-rules.yaml").write_text(yaml.safe_dump({"groups": []}), encoding="utf8")
     tests = scenarios(q, share)

@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import validate_monitoring as vm  # noqa: E402
@@ -106,16 +107,25 @@ class ValidatorRejects(unittest.TestCase):
         self.assertRejected("MAX_RATE = 50")
 
     def test_rollout_must_pass_canary_service(self):
-        self.mutate(vm.ROLLOUT, "      steps:\n",
-                    "      analysis:\n        templates:\n          - templateName: success-rate\n"
-                    "        args:\n          - name: service-name\n            value: backend-stable\n      steps:\n")
+        self.mutate(vm.ROLLOUT, "value: backend-canary", "value: backend-stable")
         self.assertRejected("backend-canary")
 
     def test_rollout_integration_accepted(self):
-        self.mutate(vm.ROLLOUT, "      steps:\n",
-                    "      analysis:\n        templates:\n          - templateName: success-rate\n        startingStep: 1\n"
-                    "        args:\n          - name: service-name\n            value: backend-canary\n      steps:\n")
         self.assertIn("referenced by Rollout", vm.validate(self.root))
+
+    def test_duplicate_analysis_is_rejected(self):
+        self.mutate(vm.ROLLOUT, "      analysis:\n", "      analysis: {}\n      analysis:\n")
+        self.assertRejected("Duplicate YAML key")
+
+    def test_missing_analysis_is_rejected(self):
+        doc = vm.load_yaml(self.root, vm.ROLLOUT)
+        del doc["spec"]["strategy"]["canary"]["analysis"]
+        (self.root / vm.ROLLOUT).write_text(yaml.safe_dump(doc), encoding="utf8")
+        self.assertRejected("background analysis")
+
+    def test_wrong_starting_step_is_rejected(self):
+        self.mutate(vm.ROLLOUT, "startingStep: 1", "startingStep: 2")
+        self.assertRejected("step 1")
 
 
 if __name__ == "__main__":

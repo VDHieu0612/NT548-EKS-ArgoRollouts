@@ -12,7 +12,7 @@
 | 3 | **Lê Đoàn Phúc Thanh** | `24520030` | Containerization (Docker, ECR) & K8s Architecture |
 | 4 | **Hoàng Lê Nhật Minh** | `23520926` | Monitoring (Prometheus & Grafana) & Load Testing |
 
-Hệ thống triển khai Progressive Delivery (Canary + Blue-Green) tự động cho ứng dụng Microservices trên AWS EKS, tích hợp Argo Rollouts để phân phối traffic từng bước và Prometheus để giám sát. AnalysisTemplate/auto-abort cần được tích hợp và kiểm chứng riêng; hiện demo dùng promotion thủ công.
+Hệ thống triển khai Progressive Delivery (Canary + Blue-Green) cho ứng dụng Microservices trên AWS EKS, dùng Argo Rollouts và Prometheus. Backend đã tích hợp background analysis `success-rate`; promotion vẫn thủ công. Source/tests local đã tích hợp, auto-abort và traffic thực cần kiểm chứng EKS.
 
 ---
 
@@ -41,8 +41,9 @@ cập nhật cluster. MongoDB demo dùng emptyDir, không lưu dữ liệu lâu 
 | `terraform/environments/dev/core` | AWS resources, IAM/OIDC và EKS Access Entries |
 | `terraform/environments/dev/addons` | Helm controllers/monitoring, namespace app và RBAC |
 | `.github/workflows/ci-backend.yml`, `ci-frontend.yml` | Checks → publish → writer → deploy |
-| `.github/workflows/ci-infrastructure.yml` | Terraform validation/mock tests, IAM và lint; không AWS |
+| `.github/workflows/ci-infrastructure.yml` | Terraform/IAM, schemas, Monitoring/PromQL/k6 regression; không AWS |
 | `k8s-manifests` | Manifests, render/preflight/writer scripts, tests và runbook |
+| `monitoring` | ServiceMonitor, success-rate analysis, dashboard và load tools của Minh |
 | `iam-personal` | Bộ policies tham khảo cho admin/provisioner và kiểm tra local |
 
 ## Bắt đầu triển khai
@@ -51,11 +52,11 @@ cập nhật cluster. MongoDB demo dùng emptyDir, không lưu dữ liệu lâu 
 
 1. Kiểm tra account, state và tài nguyên cũ; chốt CIDRs/mạng runner và quyền quản trị.
 2. Tạo input bằng `scripts/prepare_dev.py`, review plan/apply **Core**.
-3. Review plan/apply **Add-ons**, kiểm tra nodes/controllers/RBAC/LoadBalancer.
+3. Review plan/apply **Add-ons**, kiểm tra nodes/controllers/RBAC/LoadBalancer. Provisioner bootstrap SM/AT/dashboard theo RUNBOOK mục 4.1 trước app.
 4. Hiếu cấu hình đúng hai Environments `dev-publish`, `dev-deploy`, branch restriction
    `main`, role ARNs và [bảng GitHub Settings](k8s-manifests/docs/RUNBOOK.md#5-danh-sách-github-settings-gửi-hiếu).
 5. Bootstrap hai SHA images/manifests, rồi `deploy-existing`; release V2 và demo rollout.
-6. Dọn ứng dụng, destroy Add-ons, chờ LoadBalancer cleanup, rồi destroy Core theo review.
+6. Dọn ứng dụng rồi SM/AT/dashboard, destroy Add-ons, chờ LoadBalancer cleanup, rồi destroy Core theo review.
 
 GitHub Actions dùng OIDC, không cần AWS Access Key/Secret/Session Token. Ba repository
 switches `AWS_PUBLISH_ENABLED`, `MANIFEST_PUSH_ENABLED`, `CD_ENABLED` khởi đầu là `false`.
@@ -73,6 +74,11 @@ python -m pip install -r k8s-manifests/tests/requirements.txt
 python -B k8s-manifests/tests/validate.py
 python -B -m unittest discover -s k8s-manifests/tests -p 'test_*.py' -v
 python -B k8s-manifests/tests/check_terraform.py
+python -B monitoring/tests/validate_monitoring.py --schemas
+python -B -m unittest discover -s monitoring/tests -p 'test_*.py' -v
+# Docker images theo monitoring/README.md:
+python -B monitoring/tests/promql_test.py
+python -B monitoring/tests/k6_smoke_test.py
 ```
 
 Terraform helper chỉ init backend=false/validate và mocked plan tests trong bản sao
@@ -88,5 +94,5 @@ qua `scripts/install_tools.py`; chi tiết và kết quả thực tế ở [TEST
 - [PROGRESS_AND_NEXT_STEPS](k8s-manifests/docs/PROGRESS_AND_NEXT_STEPS.md): các việc còn lại cho chủ repo/operator.
 
 Cấu hình local không phải bằng chứng triển khai AWS thành công. Ingress controller giữ
-pin demo đã có; giới hạn retirement, monitoring chưa có AnalysisTemplate và dữ liệu
-MongoDB tạm được ghi rõ trong runbook.
+pin demo đã có; giới hạn retirement, no-data fallback của analysis, cloud acceptance
+chưa chạy và dữ liệu MongoDB tạm được ghi rõ trong runbook.

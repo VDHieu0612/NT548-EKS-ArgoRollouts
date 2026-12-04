@@ -9,6 +9,12 @@ name: Infrastructure CI
       - '.github/workflows/**'
       - 'k8s-manifests/scripts/**'
       - 'k8s-manifests/tests/**'
+      - 'k8s-manifests/base/**'
+      - 'k8s-manifests/services/**'
+      - 'k8s-manifests/rollouts/**'
+      - 'k8s-manifests/access/**'
+      - 'monitoring/**'
+      - 'app/backend/server.js'
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -37,7 +43,17 @@ jobs:
       - name: Validate contracts and offline IAM authorization
         run: |
           "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/validate.py
-          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s k8s-manifests/tests -p 'test_iam.py' -v
-          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s k8s-manifests/tests -p 'test_secret_ignores.py' -v
+          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s k8s-manifests/tests -p 'test_*.py' -v
           "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/scripts/install_tools.py --directory "$RUNNER_TEMP/nt548-tools"
           "$RUNNER_TEMP/nt548-tools/actionlint" .github/workflows/*.yml
+          "$RUNNER_TEMP/validation/bin/python" -B k8s-manifests/tests/schema_check.py --kubeconform "$RUNNER_TEMP/nt548-tools/kubeconform"
+      - name: Monitoring contracts, schemas and regression
+        run: |
+          "$RUNNER_TEMP/validation/bin/python" -B monitoring/tests/validate_monitoring.py --schemas --cache "$RUNNER_TEMP/monitoring-crds"
+          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s monitoring/tests -p 'test_*.py' -v
+      - name: PromQL semantics and bounded local k6 smoke
+        run: |
+          docker pull quay.io/prometheus/prometheus:v2.53.1
+          docker pull grafana/k6:0.54.0
+          "$RUNNER_TEMP/validation/bin/python" -B monitoring/tests/promql_test.py
+          "$RUNNER_TEMP/validation/bin/python" -B monitoring/tests/k6_smoke_test.py

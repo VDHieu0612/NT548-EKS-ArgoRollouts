@@ -1,89 +1,75 @@
-# Tiến độ và công việc còn lại
+# Tiến độ tích hợp Monitoring và công việc còn lại
 
-Cập nhật 04/12/2026. Cấu hình local đã chuyển sang dev chung, main-only AWS và OIDC.
-Không push/merge/trigger Actions hoặc thay đổi AWS/GitHub Settings trong phiên này.
+Cập nhật 04/12/2026. Dev/OIDC đã được người dùng commit tại `05f6d41`. Monitoring main
+`8675abe` đã merge vào feature bằng `ef42496`; các sửa tích hợp bổ sung còn local chưa
+commit. Không push, merge vào main, thay GitHub Settings hoặc thao tác AWS thật.
+Audit untracked được bảo toàn, không stage chung.
 
-## Đã hoàn thành local
+## Checklist baseline đã xử lý ở source local
 
-- Tích hợp Core/Add-ons từ feature vào dev, giữ CIDR/ECR names, locks và các guards.
-- Tách publisher/deployer OIDC roles, policies và boundaries; chỉ deployer có EKS RBAC.
-- Chỉ hai Environments dev-publish/dev-deploy, không AWS secrets/FEATURE_* gates.
-- Feature/PR chạy CI; guards main/ref/event/account/cluster và writer concurrency giữ lại.
-- Giữ bootstrap/release/deploy-existing, tách manifest gate để hỗ trợ required-PR main.
-- Cập nhật IAM helpers/policies, regression tests, Terraform mock tests và infra CI.
-- Cập nhật README/runbook/settings/state risks; giữ nguyên source app và audit có sẵn.
+- [x] Kiểm tra status, HEAD, origin/main và remote SHA trước merge; đúng chiều vào feature.
+- [x] Giữ Core/Add-ons dev, hai roles/boundaries, main-only, hai Environments và security gates.
+- [x] Ghép analysis rules trong validate.py cùng rules OIDC/permissions/concurrency/gates;
+  regression và mutation tests kiểm cả hai, strict YAML từ chối analysis trùng.
+- [x] Ownership: provisioner triển khai SM/AT/dashboard sau Add-ons/CRDs/RBAC, trước app.
+  Helper mặc định render local; explicit server dry-run/apply thuộc operator.
+- [x] Preflight đọc SM/AT source/live spec, Prometheus query API; Deployer chỉ thêm GET
+  theo resourceNames, không tạo Monitoring hoặc đọc Secrets. Terraform RBAC chờ namespace.
+- [x] Review endpoint, labels/port, Prometheus selectors và Grafana sidecar ở chart pin.
+- [x] Giữ query/ngưỡng của Minh. Tests chứng minh fallback có thể pass khi mất metrics/
+  traffic; CI yêu cầu scrape UP, metrics, current-revision RPS và measurement sau window 2m.
+- [x] Path filters monitoring/** và app/access/instrumentation kích hoạt infra CI read-only;
+  app publish filters không mở rộng để tránh publish chỉ vì sửa Monitoring.
+- [x] Phân biệt Ready/manual pause, CI evidence và background AnalysisRun hoàn tất. Không
+  chờ vô hạn Successful tại pause, không auto-promote hoặc tự undo khi CI timeout/fail.
+- [x] Local regression bootstrap/writer/release/deploy-existing, missing prerequisites,
+  no traffic, stale/gapped evidence, analysis fail, manifest/schema và rollout guards.
+- [x] Sửa README/tests theo trạng thái đã tích hợp; patch giữ làm lịch sử, không chạy lại.
+- [x] Cleanup app → custom Monitoring objects → Add-ons/LoadBalancer → Core trong runbook.
+- [x] Cập nhật IMPLEMENTATION, RUNBOOK, TEST_REPORT và tài liệu Monitoring.
 
-Kết quả thực tế: [TEST_REPORT](TEST_REPORT.md). Danh sách file/nhóm thay đổi:
-[IMPLEMENTATION](IMPLEMENTATION.md). Không tuyên bố ứng dụng đã E2E VERIFIED trên AWS.
+Bằng chứng thực tế và các lần chạy lỗi/rerun nằm trong [TEST_REPORT](TEST_REPORT.md).
+Các mục dưới đây chưa hoàn thành vì cần hệ thống/quyền/quyết định thật.
 
-## Chủ repo/operator cần thực hiện
+## Operator/Hiếu cần thực hiện trước deploy
 
-1. Review/merge thay đổi vào main theo chính sách repo; phiên này không commit/push.
-2. Chốt account, provisioner/admin, state có thẩm quyền và mạng/CIDRs runner. Nếu state
-   hoặc resources cũ còn tồn tại, quyết định migration/retention/cleanup riêng trước apply.
-3. Xác nhận OIDC provider account-wide đã tồn tại hay cần tạo; dùng input existing ARN
-   nếu có. Review IAM trust, role boundaries, budget/quota/capacity và Core plan.
-4. Admin apply Core; provisioner quản trị Kubernetes plan/apply Add-ons với password
-   Grafana do operator cung cấp an toàn. Kiểm tra controllers/nodes/LB/namespace/RBAC.
-5. Hiếu tạo đúng hai Environments, exact main branch rules/reviewers và Variables theo
-   bảng trong [RUNBOOK mục 5](RUNBOOK.md#5-danh-sách-github-settings-gửi-hiếu). Không AWS keys.
-6. Review Branch Protection/rulesets và quyền GITHUB_TOKEN. Nếu required PR ngăn bot push,
-   giữ MANIFEST_PUSH_ENABLED=false, publish → PR review manifests → deploy-existing.
-7. Bật publish/bootstrap hai images rồi CD/deploy-existing khi đủ prerequisites. Kiểm
-   chứng OIDC tách quyền, PR/feature denied và preflight/server dry-run/apply/smoke thật.
-8. Demo V2, đo Canary traffic và Blue-Green active/preview/promote/abort/rollback. Tích
-   hợp Monitoring đã có trên origin/main trước khi tuyên bố automatic analysis/abort.
-9. Tắt gates, duyệt cleanup app → Add-ons/LB → Core, xử lý ECR images theo retention đã
-   thống nhất. Đối chiếu lại outputs/Settings và bootstrap sau mỗi lần recreate.
+- [ ] Review source fixes local và commit/push/PR theo policy nhóm; không tự đưa feature
+  vào main trong phiên này. Hiếu kiểm bảng Settings cuối ở RUNBOOK mục 5, vẫn đúng hai
+  Environments/role ARNs và ba repository switches. Không có Monitoring secret/variable mới.
+- [ ] Chốt account, state có thẩm quyền, admin/provisioner, existing OIDC provider, quota
+  và budget. Không apply state trống lên tài nguyên đã có ownership khác.
+- [ ] Duyệt networking/API CIDRs cho runner và xác minh DNS/TCP443/TLS thật; không đổi
+  CIDR từ source review. Chốt phí EKS 1.34 extended support hoặc review baseline upgrade riêng.
+- [ ] Nếu từng dùng default Grafana cũ đã public, rotation qua phiên quản trị; source mới
+  không xóa exposure lịch sử. Không gửi giá trị secrets vào repo/chat.
+- [ ] Review/apply Core nếu cần và Add-ons với RBAC mới; provisioner bootstrap SM/AT/
+  dashboard, kiểm CRDs/Service proxy/Grafana import. CI không tạo các prerequisites này.
+- [ ] Kiểm hiệu lực OIDC tách role, main Environment restrictions và PR/feature denied.
+  Chọn writer hợp lệ hoặc publish → reviewed manifest PR → deploy-existing.
+- [ ] Bootstrap hai V1 images/manifests rồi deploy-existing; thu targets UP, metric labels,
+  request series và smoke qua LB thật. Không bật CD trước Monitoring prerequisites.
 
-Những việc trên cần quyền hoặc quyết định vận hành thật; không chặn các thay đổi local
-đã hoàn tất và không được thay bằng kết quả mock/simulation.
+## Minh và nhóm cần xác nhận bằng demo EKS
 
-## Checklist tích hợp Monitoring sau khi hoàn tất dev/OIDC
+- [ ] Baseline V1 thực để xác nhận ngưỡng 95%; chưa có căn cứ sửa threshold/query hiện tại.
+- [ ] V2: tải tốt liên tục, đo weights 10/30/60/100 theo revision, xem measurement và
+  AnalysisRun trước mỗi manual promotion. Kiểm frontend active/preview/promote riêng.
+- [ ] Kịch bản lỗi được duyệt: 100% 5xx canary, AnalysisRun Failed, controller abort về
+  stable; reconcile Git image bằng PR. Abort không revert Git, CI không auto-undo.
+- [ ] Kiểm mất scrape/no-data/no-traffic trên lab. Fallback template vẫn fail-open; nếu
+  nhóm muốn controller fail-closed thì Minh/owner phải chốt policy bằng baseline rồi sửa
+  template/tests trong thay đổi riêng. CI evidence không thay đổi chính sách controller.
+- [ ] Xác nhận dữ liệu stable cũ trong window Service-scoped, duplicate scrape được khử
+  trùng trong dashboard/traffic_split, và current-revision label có trên series thật.
+- [ ] Thu bằng chứng E08/E09/E10, rollback frontend/backend và cleanup được duyệt.
+- [ ] Thanh/owner xử lý frontend Jest test sau lọc Nature: expected 5 cards, actual 3
+  với fixture/API local hiện có. Lần chạy đầy đủ được 6/7 pass; production build pass.
+  Source app/test không đổi trong tích hợp, không sửa ngoài scope để làm xanh.
 
-Đã review read-only origin/main tại 8675abe; chưa merge/rebase/pull/stash hoặc đưa các
-file Monitoring vào working tree. Các mục dưới đây là công việc giai đoạn tích hợp,
-không phải blocker cho commit source dev/OIDC độc lập.
+## Kết luận
 
-- [x] Đối chiếu Core/Add-ons, IAM/OIDC, Environments/Variables, renderer, scripts và tests.
-- [x] Mô phỏng trong bộ nhớ: ghép rule analysis từ main với rule OIDC hiện tại PASS;
-  renderer giữ analysis; ServiceMonitor/AnalysisTemplate/Rollout pass pinned CRD schemas.
-- [ ] Ghép đúng các rules của validate.py: main yêu cầu success-rate/startingStep=1/
-  backend-canary; giữ main-only/OIDC/permissions/concurrency/gates từ working tree.
-  Không overwrite toàn bộ validator từ một phía; hiện chưa áp các thay đổi đó.
-- [ ] Chốt admin/provisioner sở hữu ServiceMonitor + AnalysisTemplate và dashboard.
-  Triển khai sau Add-ons/CRDs, trước khi controller cần AnalysisRun của Canary mới.
-  Pipeline hiện chỉ apply 6 app manifests; không giả định thư mục monitoring tự được apply.
-- [ ] Bổ sung preflight đọc đúng template/ServiceMonitor; nếu cần quyền đọc, chỉ thêm
-  RBAC tối thiểu sau review. Không cấp quyền tạo Monitoring/cluster-admin cho Deployer.
-  Nếu đưa custom resources vào Terraform, phải xử lý việc CRDs cần có khi plan; không
-  cho rằng depends_on Helm đủ giải quyết first-plan schema discovery.
-- [ ] Kiểm tra Prometheus endpoint, Service selectors/port http, target UP và traffic
-  thật. Fallback vector(1) có thể đạt khi không có dữ liệu; không dùng CI xanh thay bằng
-  chứng scrape/analysis. Không tự sửa query/ngưỡng/phần việc của Minh.
-- [ ] Thêm monitoring/** vào CI kiểm tra phù hợp và chạy validator, schema và PromQL
-  tests của Monitoring; giữ path filters chống vòng lặp bot manifest/publish không cần thiết.
-- [ ] Làm rõ deploy Ready/pause khác AnalysisRun Successful: background analysis còn
-  chạy sau khi job kết thúc; backend degraded có thể ảnh hưởng cả frontend deploy vì
-  job reconcile hai components. Không chờ vô hạn Successful ngay ở manual pause.
-- [ ] Kiểm thử bootstrap → V1 → release V2 và deploy-existing; lỗi missing template,
-  metrics unavailable/no traffic, analysis fail, Canary weights, Blue-Green và rollback.
-  Abort không revert Git; giữ guard paused/aborted, xử lý Git desired state có review.
-- [ ] Đối chiếu README/patch Monitoring: main đã gắn analysis, mô tả patch chưa áp dụng
-  là thông tin cũ. Không chạy patch lại. Phối hợp Minh sửa tài liệu/tests của phần đó sau.
-- [ ] Chốt thứ tự cleanup custom Monitoring resources trước Add-ons/CRDs, giữ namespace/
-  RBAC Terraform ownership và không xóa nhầm tài nguyên dùng chung.
-
-## Kết luận final review dev/OIDC
-
-Không còn blocker code local đã biết cho một commit source dev/OIDC độc lập sau các
-checks ở TEST_REPORT.md. Các lỗi thực sự sửa ở lượt final review: ignore patterns cho
-Terraform inputs/env variants/plan files, và diagnostic DNS/TCP443/TLS trước kubectl;
-infra CI kiểm tra ignore rules; deploy jobs tôn trọng workflow cancellation. Không sửa VPC/subnet/API CIDRs, version, Monitoring,
-IAM thực tế hoặc GitHub Settings.
-
-Blockers trước deploy thật: quyết định CIDRs/network runner; phí EKS 1.34 extended
-support từ 02/12/2026; account/state/provider/IAM ownership; GitHub Environment/ruleset
-settings; và cloud acceptance. Nếu password Grafana default cũ từng được dùng, operator
-phải rotation trước công khai/triển khai tiếp. Source mới không xóa lịch sử public cũ.
-Chi tiết networking và bảng Settings cuối: RUNBOOK.md mục 5, 11–12.
+Tích hợp source local được hoàn thiện và kiểm thử theo TEST_REPORT. Không có thay đổi
+AWS/Settings hoặc kết luận E2E thành công. Các blocker trước deploy là operational
+prerequisites và cloud acceptance nêu trên; frontend Jest còn lỗi dữ liệu/expectation
+đã ghi nhận nên không tuyên bố toàn bộ regression xanh. Query fail-open là giới hạn ghi rõ,
+không dùng CI xanh để tuyên bố controller giám sát an toàn khi mất dữ liệu.

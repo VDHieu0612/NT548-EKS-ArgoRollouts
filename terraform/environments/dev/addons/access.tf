@@ -31,6 +31,7 @@ resource "kubernetes_manifest" "deployer_rbac" {
   depends_on = [
     kubernetes_namespace_v1.app,
     helm_release.argo_rollouts,
-    helm_release.ingress_nginx
+    helm_release.ingress_nginx,
+    helm_release.prometheus
   ]
 }
