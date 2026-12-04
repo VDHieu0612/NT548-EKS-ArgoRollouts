@@ -14,6 +14,7 @@ Exit code 0 = PASS, 1 = FAIL, 2 = Docker/image unavailable.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -112,7 +113,13 @@ def build(root, workdir):
 
 
 def promtool(image, workdir, *args):
-    command = ["docker", "run", "--rm", "--network", "none", "-v", f"{workdir.resolve().as_posix()}:/work:ro", "-w", "/work",
+    command = ["docker", "run", "--rm", "--network", "none"]
+    if os.name == "posix":
+        # TemporaryDirectory is private (0700). Match its owner instead of widening
+        # permissions or elevating the image's default nobody user to root.
+        command += ["--user", f"{os.getuid()}:{os.getgid()}"]
+    # Windows Docker Desktop handles shared paths without POSIX host UID/GID APIs.
+    command += ["-v", f"{workdir.resolve().as_posix()}:/work:ro", "-w", "/work",
                "--entrypoint", "promtool", image, *args]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300)
     print((result.stdout + result.stderr).strip())

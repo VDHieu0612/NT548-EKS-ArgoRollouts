@@ -1,5 +1,103 @@
 # TEST_REPORT — tích hợp Monitoring với Dev/OIDC
 
+## Sửa tương thích CI Linux — 04/12/2026
+
+Baseline `a92c0be` đã có checksums Windows/Linux cho cả hai provider lock files. Đợt
+này chỉ sửa `monitoring/tests/promql_test.py`, thêm `test_promql_runner.py` và cập nhật
+report này. Không đổi lock files/provider versions, PromQL/scenarios/thresholds, SM/AT,
+dashboard, k6 policy hoặc kiến trúc. Không AWS, merge main, commit/push hay GitHub Settings.
+
+### Nguyên nhân đã tái hiện
+
+Python TemporaryDirectory trên Linux tạo directory mode `0700`, owner là runner. Image
+`quay.io/prometheus/prometheus:v2.53.1` mặc định `nobody`, UID:GID `65534:65534`. Runner
+trong replay là `10001:10001`. Bind mount `:ro` giữ quyền POSIX: nó chặn ghi, không cấp
+quyền traverse/read cho UID khác. Vì vậy promtool không stat được syntax-rules.yaml;
+chưa tới bước parse PromQL. Đây không phải lỗi cú pháp của 17 expressions.
+
+Bản source trước sửa được chạy trên Linux filesystem thật trong Docker volume (không
+mount fixture từ ổ C:). Kết quả đúng lỗi CI: exit 1, `permission denied`. Windows Docker
+Desktop chia sẻ file qua lớp filesystem khác nên lượt test Windows trước đây không bộc
+lộ ràng buộc owner/mode POSIX này. Không suy rộng rằng mọi backend Docker Desktop đều
+bỏ qua Unix permissions.
+
+Tham khảo chính thức: [Python tempfile](https://docs.python.org/3/library/tempfile.html#tempfile.mkdtemp),
+[Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/),
+[Docker container user](https://docs.docker.com/engine/containers/run/#user).
+
+### Cách sửa và kiểm tra least privilege
+
+- POSIX: thêm `--user <os.getuid()>:<os.getgid()>`, dùng đúng identity tạo fixture.
+  Runner test vẫn non-root `10001:10001`; không hardcode UID/GID của image hoặc runner.
+- Windows: giữ default image user, không gọi getuid/getgid vốn không có trên Python Windows.
+- Giữ `--network none`, bind mount `/work:ro`, timeout và truyền exit code lỗi nguyên vẹn.
+  Không chmod/chown fixture, không root retry, privileged container, chmod 777 hoặc skip tests.
+- Test Linux thêm umask 077: directory vẫn `0700`, cả ba generated YAML files `0600`,
+  owner `10001:10001`; promtool check/test rules đều pass. Kiểm tra thực còn xác nhận
+  container đọc được private fixture nhưng ghi bị `Read-only file system`.
+- Ba regression tests kiểm identity POSIX, Windows không có UID APIs, không đổi mode,
+  mount read-only/network none và lỗi được trả lại sau đúng một lần chạy, không nâng quyền.
+
+### Rà các scripts khác
+
+`k6_smoke_test.py` chạy image user k6 `12345:12345`, truyền JS qua stdin (`-i`, run `-`),
+không mount temporary directory; không gặp lỗi owner traversal tương tự và không cần sửa.
+`cloud.py` gửi Docker build context bằng client/daemon API, không bind mount private
+context cho một UID khác. Terraform helper, schema checker, writer/kubeconfig temp files
+và executable installer chạy subprocess cùng host identity; không có Docker bind-mount
+cross-UID tương tự trong các đường dẫn đó. Không mở rộng quyền cho những scripts này.
+
+### Kết quả thực tế
+
+| Môi trường / kiểm tra | Kết quả |
+|---|---|
+| Linux bản cũ, image default nobody vs runner 10001, temp 0700 | Tái hiện exit 1 / permission denied như CI |
+| Linux bản sửa, temp 0700 và YAML 0600 | PASS 17 expressions / 17 scenarios, không nới mode |
+| Linux read-only negative control | Đọc được, ghi bị từ chối bởi read-only filesystem |
+| Windows Docker Desktop, promql_test.py | PASS 17 expressions / 17 scenarios |
+| Windows k6_smoke_test.py | PASS 5/5, giữ exit 0/99/107 theo từng case |
+| Windows Monitoring unittest | PASS 30/30, gồm 3 tests mới |
+| Ubuntu replay: Prepare validators | PASS venv + requirements |
+| Ubuntu replay: source-only Terraform | PASS validate Core/Add-ons và 10/10 mock plans; checksum Linux từ baseline hợp lệ |
+| Ubuntu replay: contracts + regression + tools/lint + schemas | PASS 97/97 tests (4.507s), 11 objects/contracts, Actionlint, 23 standard objects + dashboard ConfigMap, cả hai Rollout CRDs |
+| Ubuntu replay: Monitoring contracts/schemas/unit | PASS 30/30 (1.369s), SM/AT pinned CRDs, dashboard 12 panels |
+| Ubuntu replay: cuối workflow PromQL + k6 | PASS 17 expressions / 17 scenarios và k6 5/5 sau adapter mạng local bên dưới |
+| Source invariants / whitespace | Canonical Monitoring sources, provider locks và audit không đổi; git diff --check PASS |
+
+Replay chạy các `run` commands lấy trực tiếp từ ci-infrastructure.yml, trên Ubuntu 24.04
+container/Linux WSL2 kernel, Python 3.12, Terraform 1.17.1, Docker CLI 28.5.1/server 29.7.2.
+Tests chạy non-root UID:GID 10001:10001; source/temp trên Linux volume với cùng absolute
+path phía Docker daemon để nested bind mounts đọc đúng fixture. Chỉ dùng source snapshot,
+không copy audit/ignored inputs/credentials/Git history. Hạ tầng harness chỉ ở TEMP/local
+Docker, không thêm workflow/architecture mới. Không dùng --privileged.
+
+Giới hạn replay mạng: lượt cuối đầu tiên PromQL pass nhưng k6 good-traffic case fail
+connection refused. Docker Desktop ánh xạ host-gateway thành `192.168.65.254` (Windows
+host), trong khi fake HTTP backend của replay chạy trong Linux host network namespace.
+Harness local được adapter đúng một đối số host.docker.internal:host-gateway sang gateway
+Linux bridge thực `172.17.0.1`, tương ứng đường tới host của Docker native Linux; chạy lại
+nguyên step cuối được exit 0, cả 5 k6 cases pass. Adapter chỉ nằm ngoài repo trong harness,
+không sửa k6_smoke_test.py, workflow hay Docker daemon settings. Các bước trước đó đã pass
+và không phụ thuộc adapter này. Không gọi kết quả đó là GitHub-hosted Actions đã xanh.
+
+Lệnh kiểm tra Linux với permissions chặt hơn sau sửa:
+
+```bash
+(umask 077; python -B monitoring/tests/promql_test.py)
+python -B monitoring/tests/k6_smoke_test.py
+python -B -m unittest discover -s monitoring/tests -p 'test_*.py' -v
+```
+
+Kết luận: nguyên nhân quyền truy cập đã tái hiện và sửa; toàn bộ run steps Infrastructure
+CI đã được thực thi local trên Linux với giới hạn network harness nêu rõ. Cần commit/push
+và rerun trên GitHub runner để xác nhận run thật. Không triển khai AWS hoặc sửa main.
+
+## Bản ghi tích hợp trước đợt sửa CI
+
+Các số liệu ở các mục tiếp theo thuộc lần bàn giao tích hợp trước baseline a92c0be;
+số Monitoring tests mới là 30 theo bảng cập nhật phía trên. Lỗi frontend Jest cũ vẫn
+được lưu lại, không thuộc Infrastructure CI hay đợt sửa quyền Docker này.
+
 04/12/2026 (Asia/Saigon). Baseline Dev/OIDC `05f6d41`, main Monitoring `8675abe`, merge
 local `ef42496` trên feature. Kết quả bên dưới chạy trên source sau các sửa tích hợp.
 Không gọi AWS account APIs, Terraform apply/destroy, EKS thật hoặc GitHub write/trigger.
