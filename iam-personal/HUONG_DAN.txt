@@ -1,5 +1,5 @@
 IAM AWS PERSONAL — DEV CHUNG VÀ OIDC
-Cập nhật 04/12/2026. Tài liệu cũ về CI credential issuer/feature lab đã được thay thế.
+Cập nhật OIDC 05/12/2026. Tài liệu cũ về CI credential issuer/feature lab đã được thay thế.
 Không có thay đổi IAM/AWS thật trong phiên này.
 
 1. NGUỒN CẤU HÌNH VÀ QUYỀN SỞ HỮU
@@ -67,12 +67,20 @@ workflow cũ và credential issuer không còn dùng.
 
 4. OIDC CHO PUBLIC REPOSITORY
 
-Terraform trust exact repo VDHieu0612/NT548-EKS-ArgoRollouts và Environment tương ứng:
-- Publisher: repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish
-- Deployer: repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-deploy
+Terraform trust immutable repo VDHieu0612/NT548-EKS-ArgoRollouts và Environment tương ứng:
+- Publisher: repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-publish
+- Deployer: repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-deploy
+github_repository giữ OWNER/REPOSITORY; github_repository_owner_id="181483534" và
+github_repository_id="1460299634" là hai ID số dạng string. Trust dùng StringEquals
+với một subject duy nhất cho từng role; không fallback subject cũ hoặc wildcard.
+CloudTrail 05/12/2026 xác nhận subject immutable; repo tạo 16/11/2026. Tham khảo:
+https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims
 Audience sts.amazonaws.com; chỉ sts:AssumeRoleWithWebIdentity, session tối đa một giờ.
 trust/ci-role-trust.example.json minh họa Publisher; Deployer đổi suffix dev-deploy.
 Terraform là source chính, không sửa trust thủ công rồi để drift.
+Sửa hạ tầng đang chạy theo RUNBOOK mục 4.0: giữ state/input/provider ownership cũ,
+review plan 0 add / 2 change / 0 destroy, chỉ assume_role_policy của hai CI roles.
+Không chạy lại bootstrap hoặc tái tạo cluster/roles để sửa lỗi subject.
 
 Admin kiểm tra provider token.actions.githubusercontent.com account-wide; nếu đã có,
 truyền existing_github_oidc_provider_arn, không import/tạo trùng. Nếu phải tạo mới,
@@ -98,6 +106,9 @@ prepare_dev.py là helper input chính. prepare_personal.py chỉ dành cho snap
 kiểm tra độc lập, giữ nguyên .tf/locks/access templates và hash, không copy state/tfvars/
 credentials, không AWS/Terraform. Nó nhận --destination ngoài repo, --account-id,
 --provisioner-arn, --api-cidr (lặp được), --existing-github-oidc-provider-arn tùy chọn.
+Hai helpers hỗ trợ --github-repository, --github-repository-owner-id,
+--github-repository-id; mặc định là repo và hai ID đã được CloudTrail xác nhận ở trên.
+Chỉ đổi khi đã xác minh identity mới; không nhúng @ID vào --github-repository.
 Inputs nằm trong inputs/personal.tfvars.json và inputs/addons.tfvars.json; khi dùng để
 validate không tạo thêm stack, không gọi apply. Nếu operator muốn dùng snapshot làm
 checkout vận hành thật, phải thống nhất ownership/state trước; snapshot không tự nhận

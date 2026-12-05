@@ -21,7 +21,15 @@ def main():
     parser.add_argument("--api-cidr", action="append", required=True)
     parser.add_argument("--provisioner-arn", required=True)
     parser.add_argument("--existing-github-oidc-provider-arn")
+    parser.add_argument("--github-repository", default="VDHieu0612/NT548-EKS-ArgoRollouts")
+    parser.add_argument("--github-repository-owner-id", default="181483534")
+    parser.add_argument("--github-repository-id", default="1460299634")
     args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.github_repository):
+        parser.error("Use an exact OWNER/REPOSITORY without IDs or wildcards")
+    for value in (args.github_repository_owner_id, args.github_repository_id):
+        if not re.fullmatch(r"[1-9][0-9]*", value):
+            parser.error("GitHub owner/repository IDs must be positive numeric IDs without wildcards")
     if not re.fullmatch(r"[0-9]{12}", args.account_id):
         parser.error("Account ID must contain exactly 12 digits")
     for cidr in args.api_cidr:
@@ -51,6 +59,9 @@ def main():
     inputs.mkdir(exist_ok=True)
     (inputs / "personal.tfvars.json").write_text(json.dumps({
         "aws_account_id": args.account_id,
+        "github_repository": args.github_repository,
+        "github_repository_owner_id": args.github_repository_owner_id,
+        "github_repository_id": args.github_repository_id,
         "provisioner_principal_arn": args.provisioner_arn,
         "existing_github_oidc_provider_arn": args.existing_github_oidc_provider_arn,
         "public_access_cidrs": args.api_cidr,

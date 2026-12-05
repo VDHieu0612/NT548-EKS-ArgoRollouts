@@ -31,8 +31,12 @@ nhất lại quyền hoặc dùng provisioner credentials trong CI.
 
 Core tạo GitHub provider khi input existing_github_oidc_provider_arn=null; nếu provider
 account-wide đã có, truyền ARN để tham chiếu mà không quản lý/xóa. Trust StringEquals
-repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish hoặc dev-deploy và audience
-sts.amazonaws.com. Environment branch restrictions main là điều kiện vận hành bắt buộc.
+`repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-publish`
+hoặc cùng prefix với suffix `dev-deploy`, audience `sts.amazonaws.com`.
+`github_repository` giữ tên OWNER/REPOSITORY; hai biến string `github_repository_owner_id`
+và `github_repository_id` tạo immutable subject (sửa ngày 05/12/2026 theo CloudTrail).
+Environment branch restrictions main là điều kiện vận hành bắt buộc. Cập nhật trust
+trên state đang chạy theo RUNBOOK mục 4.0, không tạo lại stack/roles.
 
 Core chứa IAM/OIDC/access-entry mutations, vẫn do admin đáng tin cậy thực hiện; bộ
 provisioner guardrails không cho tự cấp IAM/access quyền. iam-personal đã đổi inventory

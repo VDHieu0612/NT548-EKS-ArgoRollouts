@@ -10,7 +10,7 @@
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish"
+          "token.actions.githubusercontent.com:sub": "repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-publish"
         }
       }
     }

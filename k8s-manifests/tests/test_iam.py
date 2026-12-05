@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "iam-personal"))
 from build_policies import build, ACCOUNT, REPOS, CLUSTER
-from validate_policies import evaluate
+from validate_policies import condition_ok, evaluate
 
 
 class IamTests(unittest.TestCase):
@@ -53,4 +53,31 @@ class IamTests(unittest.TestCase):
         self.assertEqual(statement["Action"], "sts:AssumeRoleWithWebIdentity")
         self.assertEqual(statement["Condition"], {"StringEquals": {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-            "token.actions.githubusercontent.com:sub": "repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish"}})
+            "token.actions.githubusercontent.com:sub": "repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-publish"}})
+
+    def test_immutable_trust_conditions_deny_legacy_subject_and_other_identities(self):
+        policy = json.loads((ROOT / "iam-personal/trust/ci-role-trust.example.json").read_text())
+        statement = policy["Statement"][0]
+        self.assertEqual(len(policy["Statement"]), 1)
+        self.assertEqual(statement["Effect"], "Allow")
+        self.assertEqual(statement["Principal"], {
+            "Federated": "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"})
+        subject = "repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-publish"
+        sub_key = "token.actions.githubusercontent.com:sub"
+        aud_key = "token.actions.githubusercontent.com:aud"
+        valid = {sub_key: subject, aud_key: "sts.amazonaws.com"}
+        self.assertTrue(condition_ok(statement["Condition"], valid))
+        denied = [
+            {**valid, sub_key: "repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish"},
+            *[{**valid, sub_key: subject.replace(old, new)} for old, new in (
+                ("181483534", "181483535"), ("1460299634", "1460299635"),
+                ("VDHieu0612", "another-owner"), ("NT548-EKS-ArgoRollouts", "another-repo"),
+                ("dev-publish", "dev-deploy"), ("dev-publish", "production"),
+                ("environment:dev-publish", "ref:refs/heads/main"),
+                ("environment:dev-publish", "pull_request"))],
+            {**valid, aud_key: "https://github.com/VDHieu0612"},
+            {sub_key: subject}, {aud_key: "sts.amazonaws.com"}, {},
+        ]
+        for context in denied:
+            with self.subTest(context=context):
+                self.assertFalse(condition_ok(statement["Condition"], context))
