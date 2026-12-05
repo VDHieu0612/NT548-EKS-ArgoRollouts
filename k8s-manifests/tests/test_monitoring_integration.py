@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from common import ROOT, documents
 from bootstrap_monitoring import bootstrap
 from github_fixture import github_environment
+from manifest_fixture import MANIFEST_STATES, cfg, manifest_tree
 import monitoring_runtime as mon
 
 
@@ -208,9 +209,8 @@ class MonitoringTests(unittest.TestCase):
 
 
 class DeploymentSequenceTests(unittest.TestCase):
-    def exercise(self, *, preflight_error=None, evidence_error=None):
+    def exercise(self, *, state, preflight_error=None, evidence_error=None):
         import cloud
-        from test_cloud import cfg
         calls = []
         def command(args, **kw):
             if args[:2] == ["git", "diff"]:
@@ -221,10 +221,11 @@ class DeploymentSequenceTests(unittest.TestCase):
             return ""
         with ExitStack() as stack:
             stack.enter_context(github_environment())
-            stack.enter_context(patch.object(cloud, "latest_tree", return_value=nullcontext(ROOT)))
+            tree = stack.enter_context(manifest_tree(cfg(state), state=state))
+            stack.enter_context(patch.object(cloud, "latest_tree", return_value=nullcontext(tree)))
             stack.enter_context(patch.object(cloud, "cluster", return_value=nullcontext(kube)))
             stack.enter_context(patch.object(cloud, "run", side_effect=command))
-            stack.enter_context(patch.object(cloud, "preflight", side_effect=preflight_error))
+            preflight = stack.enter_context(patch.object(cloud, "preflight", side_effect=preflight_error))
             stack.enter_context(patch.object(cloud, "current_rollout", return_value=None))
             stack.enter_context(patch.object(cloud, "seed_demo"))
             stack.enter_context(patch.object(cloud, "wait_revision"))
@@ -234,22 +235,43 @@ class DeploymentSequenceTests(unittest.TestCase):
                 self.assertTrue(any(c[0] == "apply" and "--dry-run=server" not in c for c in calls))
                 if evidence_error:
                     raise evidence_error
-            stack.enter_context(patch.object(cloud, "monitoring_evidence", side_effect=evidence))
+            monitoring = stack.enter_context(patch.object(cloud, "monitoring_evidence", side_effect=evidence))
             error = preflight_error or evidence_error
             if error:
                 with self.assertRaisesRegex(ValueError, str(error)):
-                    cloud.deploy(cfg())
+                    cloud.deploy(cfg(state))
             else:
-                cloud.deploy(cfg())
+                cloud.deploy(cfg(state))
+            preflight.assert_called_once_with(kube, tree)
+            if preflight_error:
+                smoke.assert_not_called()
+                monitoring.assert_not_called()
+            else:
+                smoke.assert_called_once_with(kube)
+                monitoring.assert_called_once_with(kube)
         return calls
 
     def test_missing_monitoring_prevents_any_application_apply(self):
-        self.assertEqual(self.exercise(preflight_error=ValueError("monitoring missing")), [])
+        for state in MANIFEST_STATES:
+            with self.subTest(state=state):
+                self.assertEqual(self.exercise(state=state, preflight_error=ValueError("monitoring missing")), [])
 
     def test_evidence_failure_fails_job_without_promote_undo_or_monitoring_writes(self):
-        calls = self.exercise(evidence_error=ValueError("no canary traffic"))
-        self.assertFalse(any("promote" in c or "undo" in c for c in calls))
-        # Only existing app manifests are applied; bootstrap stays provisioner-owned.
-        writes = [c for c in calls if c[0] == "apply" and "--dry-run=server" not in c]
-        self.assertEqual(len(writes), 5)
-        self.assertTrue(all(c[-2:] == ("-n", "app") for c in writes))
+        for state in MANIFEST_STATES:
+            with self.subTest(state=state):
+                calls = self.exercise(state=state, evidence_error=ValueError("no canary traffic"))
+                self.assertFalse(any("promote" in c or "undo" in c for c in calls))
+                # Only existing app manifests are applied; bootstrap stays provisioner-owned.
+                writes = [c for c in calls if c[0] == "apply" and "--dry-run=server" not in c]
+                self.assertEqual(len(writes), 5)
+                self.assertTrue(all(c[-2:] == ("-n", "app") for c in writes))
+
+    def test_successful_deploy_dry_runs_all_objects_before_writing_in_all_states(self):
+        for state in MANIFEST_STATES:
+            with self.subTest(state=state):
+                calls = self.exercise(state=state)
+                applies = [c for c in calls if c[0] == "apply"]
+                self.assertEqual(len(applies), 10)
+                self.assertTrue(all("--dry-run=server" in c for c in applies[:5]))
+                self.assertTrue(all("--dry-run=server" not in c for c in applies[5:]))
+                self.assertFalse(any("promote" in c or "undo" in c for c in calls))
