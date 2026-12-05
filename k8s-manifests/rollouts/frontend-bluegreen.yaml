@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: __FRONTEND_IMAGE__
+          image: 536202634095.dkr.ecr.us-east-1.amazonaws.com/nt548/frontend:caa86403651788e8fe5da52adff6cb4b42cbe13e
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

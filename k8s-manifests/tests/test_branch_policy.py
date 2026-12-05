@@ -11,7 +11,7 @@ from branch_policy import validate_branch, validate_cluster
 from common import deployment_branch, ecr_prefix, repository, repository_fingerprint, verify_repository_fingerprint
 from read_request import operation
 from request_run import prepare
-from test_cloud import cfg
+from manifest_fixture import cfg
 import cloud
 from github_fixture import github_environment, isolate_github
 
