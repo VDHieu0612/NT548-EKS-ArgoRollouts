@@ -35,7 +35,11 @@ class MonitoringTests(unittest.TestCase):
 
     def kube(self, *args, **kwargs):
         if args[:2] == ("get", "--raw"):
+            self.assertEqual(len(args), 3)
             url = urlsplit(args[2])
+            self.assertIn(url.path, (
+                "/api/v1/namespaces/monitoring/services/http:prometheus-kube-prometheus-prometheus:9090/proxy/api/v1/targets",
+                "/api/v1/namespaces/monitoring/services/http:prometheus-kube-prometheus-prometheus:9090/proxy/api/v1/query"))
             if url.path.endswith("/targets"):
                 data = self.targets
             else:
@@ -46,8 +50,10 @@ class MonitoringTests(unittest.TestCase):
                 data = {"resultType": "vector", "result": result}
             return json.dumps({"status": "success", "data": data})
         if args[:2] == ("get", "servicemonitors.monitoring.coreos.com"):
+            self.assertEqual(args, ("get", "servicemonitors.monitoring.coreos.com", "backend", "-n", "app", "-o", "json"))
             return json.dumps(self.docs[0])
         if args[:2] == ("get", "analysistemplates.argoproj.io"):
+            self.assertEqual(args, ("get", "analysistemplates.argoproj.io", "success-rate", "-n", "app", "-o", "json"))
             return json.dumps(self.docs[1])
         if args[:2] == ("get", "rollout"):
             return json.dumps(self.rollout)
@@ -86,6 +92,18 @@ class MonitoringTests(unittest.TestCase):
 
     def test_preflight_accepts_reviewed_live_monitoring(self):
         mon.monitoring_preflight(self.kube)
+
+    def test_preflight_reads_exact_named_resources_and_service_proxy(self):
+        calls = []
+        def kube(*args):
+            calls.append(args)
+            return self.kube(*args)
+        mon.monitoring_preflight(kube)
+        self.assertEqual(calls, [
+            ("get", "servicemonitors.monitoring.coreos.com", "backend", "-n", "app", "-o", "json"),
+            ("get", "analysistemplates.argoproj.io", "success-rate", "-n", "app", "-o", "json"),
+            ("get", "--raw", "/api/v1/namespaces/monitoring/services/http:prometheus-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=vector%281%29"),
+        ])
 
     def test_missing_monitoring_fails_with_bootstrap_instruction(self):
         with self.assertRaisesRegex(ValueError, "bootstrap_monitoring.py"):

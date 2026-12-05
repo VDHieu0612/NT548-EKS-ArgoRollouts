@@ -372,6 +372,82 @@ controller thành fail-closed. Query Service-scoped có thể còn dữ liệu s
 window 2m sau đổi selector; vì vậy CI kiểm current revision và chờ full window. Không
 claim tỷ lệ weight từ replica count, hoặc AnalysisRun hoàn tất từ một measurement pass.
 
+### 6.1. Tiếp tục V1 sau sửa RBAC subresource preflight
+
+Sửa ngày 05/12/2026 trên nhánh `fix/rbac-subresource-preflight`. Theo kiểm chứng EKS
+của operator, Deployer đã có `create pods/exec`, nhưng preflight dùng
+`kubectl auth can-i create pods/exec -n app` nên hỏi quyền trên Pod tên `exec`.
+Cú pháp subresource đúng là:
+
+```text
+kubectl auth can-i create pods --subresource=exec -n app
+```
+
+Theo [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/),
+`TYPE/NAME` là tài nguyên có tên, còn subresource dùng flag riêng. Helper trong cloud.py
+giữ ba trường `resource`, `subresource`, `resource_name` tách biệt, giữ nguyên API group
+và namespace. Chỉ output `yes` mới cho qua; `no`, output bất thường hoặc command failure
+vẫn chặn trước deployment, không thử quyền khác để bỏ qua lỗi.
+
+Rà soát liên quan:
+
+| Trường hợp | Arguments sau `kubectl auth can-i` |
+|---|---|
+| Resource thường | `patch deployments.apps -n app` |
+| Exec subresource | `create pods --subresource=exec -n app` |
+| Pod logs (nếu kiểm bằng can-i) | `get pods --subresource=log -n app` |
+| Named resource | `get servicemonitors.monitoring.coreos.com/backend -n app` |
+| Named Service proxy (nếu kiểm bằng can-i) | `get services/http:prometheus-kube-prometheus-prometheus:9090 --subresource=proxy -n monitoring` |
+
+Không thêm can-i gates hoặc quyền mới cho pods/log/Monitoring: Monitoring preflight
+vẫn GET đúng `app/backend` ServiceMonitor, `app/success-rate` AnalysisTemplate và
+URL `/api/v1/namespaces/monitoring/services/http:prometheus-kube-prometheus-prometheus:9090/proxy/...`.
+Các GET thật này tiếp tục kiểm quyền đọc có resourceNames và readiness. Không thay RBAC,
+IAM/OIDC, Terraform, image references hoặc Monitoring source.
+
+Regression test với preflight thật đã fail trước sửa tại đúng argv cũ `create pods/exec`.
+Mocks deployment cũ bỏ qua toàn bộ preflight, còn test node architecture dừng trước
+RBAC; vì vậy chúng không phát hiện lỗi cú pháp này. Tests mới chỉ chấp nhận đúng argv
+của đủ 15 permission checks, kiểm denial ở từng check và chặn mọi dry-run/apply khi
+exec bị từ chối. Mocks Monitoring nay kiểm chính xác API group, resource name,
+namespace và Service proxy path thay vì chỉ khớp prefix lệnh.
+
+Kiểm thử local của bản sửa:
+
+| Bước Infrastructure CI | Kết quả |
+|---|---|
+| Python application/CI regression | 130/130 PASS, gồm 13 tests RBAC mới và 1 test named Monitoring mới |
+| Python Monitoring regression | 30/30 PASS |
+| Runner-context matrix | 5/5 PASS: local, feature_push, main_push, pull_request, workflow_dispatch; mỗi context 130 + 30 tests, không failure/error/skip; command files giữ nguyên |
+| Terraform source-only validate và mocked plan tests | Core/Add-ons validate PASS; 20/20 tests PASS; fmt PASS |
+| Actionlint 1.7.12, manifests/contracts, kubeconform 0.8.0 và pinned CRD schemas | PASS |
+| Monitoring contracts và schemas | PASS |
+| Prometheus v2.53.1 | 17 expressions và 17 scenarios PASS |
+| k6 0.54.0 | 5/5 local smoke cases PASS |
+
+Logs matrix: `%TEMP%/nt548-context-logs-vxdnkzez/` (`results.json` và năm context logs).
+Terraform helper chỉ dùng source-only scratch copy và mocked plans; PromQL/k6 dùng
+Docker local. Các kết quả này không thay thế kiểm chứng deployment thật sau merge.
+
+Sau khi operator review và merge bản sửa vào main:
+
+1. Xác nhận Infrastructure CI và checks của main pass. Không cần apply Terraform,
+   cài lại Add-ons/Monitoring hoặc sửa Role/RoleBinding để xử lý lỗi cú pháp này.
+2. Giữ hai images đã publish và manifests đã merge. Kiểm tra `CD_ENABLED=true` và
+   Environment `dev-deploy` giữ đúng role ARN/approval/branch main.
+3. Mở **Backend CI/CD → Run workflow**, chọn **main**, operation **deploy-existing**.
+   Chỉ cần chạy một workflow: deploy job reconcile cả backend/frontend từ latest main;
+   operation này không publish lại hoặc ghi image manifest bằng writer.
+4. Duyệt `dev-deploy` theo quy trình hiện có. Dùng run mới từ main sau merge để checks
+   chạy trên source đã sửa, không dựa vào kết quả checks của SHA cũ. Không chạy deploy
+   từ nhánh fix.
+5. Xác nhận preflight qua RBAC/Monitoring, hai ECR SHA tồn tại, toàn bộ server dry-runs
+   thành công rồi mới đến app apply/smoke/evidence. Nếu quyền thực sự thiếu hoặc bước
+   khác fail, giữ nguyên fail-closed và kiểm tra đúng lỗi; không mở rộng quyền tự động.
+
+Canary pauses và Blue-Green promotion vẫn thủ công; không tự promote/undo. Bản sửa
+chỉ được kiểm thử local với Kubernetes/AWS mocks, không gọi cluster thật trong phiên sửa.
+
 ## 7. Khi main bắt buộc PR hoặc writer thất bại
 
 Giữ `MANIFEST_PUSH_ENABLED=false`, bật publish, CD=false và chạy bootstrap trên main.
