@@ -1,5 +1,106 @@
 # TEST_REPORT — tích hợp Monitoring với Dev/OIDC
 
+## Sửa fixtures sau Bootstrap V1 — 05/12/2026
+
+Nhánh `chore/bootstrap-v1-images`, baseline `613bbaa` (`chore(deploy): bootstrap V1
+image references`). Chạy local toàn bộ suite trước sửa tái hiện chính xác:
+`Ran 111 tests; FAILED (failures=3, errors=1)`.
+
+### Nguyên nhân từng lỗi
+
+`test_cloud.cfg()` dùng account giả `123456789012` và SHA `a` lặp 40 ký tự, nhưng
+RenderTests gọi `render(cfg())` với root mặc định là checkout thật.
+DeploymentSequenceTests cũng mock `latest_tree` trả về checkout thật. Sau Bootstrap,
+hai Rollouts đã chứa ECR URI account `536202634095`, SHA
+`caa86403651788e8fe5da52adff6cb4b42cbe13e`.
+Renderer chỉ lấy image từ config khi source là đúng placeholder; image đã commit
+là nguồn có thẩm quyền. Vì vậy `image_sha()` từ chối account mismatch trước các
+stage mà tests định kiểm tra. Image thật vẫn có SHA hợp lệ; lỗi nằm ở fixtures.
+
+| Test | Trước sửa | Nhánh kiểm tra bị chặn |
+|---|---|---|
+| `RenderTests.test_complete_environment_has_no_tokens_and_revision_matches_image` | Error: `backend: expected configured ECR URI with a full Git SHA tag.` | Không render được output hợp lệ để kiểm APP_VERSION |
+| `RenderTests.test_auth_uri_cannot_be_accidentally_rendered_into_plain_env` | Failure: mong `Secret-based`, nhận lỗi ECR ở trên | Chưa tới kiểm URI MongoDB |
+| `DeploymentSequenceTests.test_missing_monitoring_prevents_any_application_apply` | Failure: mong `monitoring missing`, nhận lỗi ECR ở trên | Chưa tới Monitoring preflight mock |
+| `DeploymentSequenceTests.test_evidence_failure_fails_job_without_promote_undo_or_monitoring_writes` | Failure: mong `no canary traffic`, nhận lỗi ECR ở trên | Chưa tới apply/smoke/evidence mocks |
+
+Ngoài bốn lỗi, test thiếu `FRONTEND_IMAGE` trước sửa có thể pass vì chỉ bắt
+`ValueError`, nhưng thực chất lỗi ở backend account. Assertion nay yêu cầu đúng lỗi
+component bị thiếu (cả backend/frontend) và source fixture phải còn placeholder.
+
+### Thay đổi và regression coverage
+
+- Thêm `tests/manifest_fixture.py`: context manager tạo sáu manifests trong thư mục
+  tạm, giữ cấu trúc từ source, chọn image theo tên container và chuẩn hóa APP_VERSION.
+  Ba trạng thái rõ ràng: `pre-bootstrap`, `post-bootstrap`, `post-release`. Trạng thái
+  release dùng hai SHA giả khác V1 và khác nhau giữa backend/frontend để phát hiện
+  trường hợp dùng nhầm image hoặc giữ APP_VERSION cũ.
+  Không thay text theo account/tag/placeholder đang có; không ghi vào checkout.
+- `cfg()` chuyển từ test_cloud sang manifest_fixture để các test dùng chung cấu hình
+  giả; test_branch_policy và test_monitoring_integration không còn import fixture từ
+  một test module khác. Không đưa account/SHA thật vào unit tests.
+- RenderTests truyền root tạm vào renderer thật; DeploymentSequenceTests trả root
+  tạm qua latest_tree mock. Không mock/bỏ qua `render()`, `image_sha()` hoặc branch guard.
+- Các kiểm tra render thành công, MongoDB URI, account mismatch, Monitoring preflight
+  và evidence failure đều chạy ở cả ba trạng thái.
+- Năm regression tests mới: committed images thắng bootstrap config (cả khi config
+  thiếu images hoặc chứa tags cũ/mới khác); ECR/Git SHA sai vẫn bị từ chối ở cả ba trạng thái;
+  configured ECR URI sai vẫn bị từ chối; fixture hoạt động từ cả ba source states với
+  account khác, kiểm ma trận 3x3 và giữ nguyên bytes source; deploy thành công chỉ ghi
+  sau toàn bộ năm server dry-runs, không tự promote/undo.
+- Các negative image cases bao gồm sai account, region, repository/component, SHA
+  ngắn, latest, SHA viết hoa/ký tự không hex, thiếu tag và digest thay cho full Git SHA.
+
+Rà toàn bộ hai Python suites: chỉ RenderTests và DeploymentSequenceTests dùng checkout
+thật làm input image cho renderer dưới config giả. Git writer/image updater đã dùng
+temporary Git repos với account/tags tự sinh; contract và Monitoring validator tests
+chỉ phụ thuộc cấu trúc manifests, không ràng buộc image account/tag hiện tại. IAM/OIDC
+và input-generator tests kiểm contracts tương ứng, không suy account từ Rollout images.
+Các tests còn lại dùng mocks hoặc HTTP loopback. Không tìm thêm giả định account/tag
+triển khai cần sửa ngoài các fixtures trên.
+
+Production scripts, workflows/permissions, IAM, Terraform và Monitoring source giữ
+nguyên. Không xóa/skip tests hoặc nới production validation. Hai Rollout manifests
+giữ nguyên từng byte và hai image references Bootstrap V1. Không thao tác AWS,
+Terraform apply/destroy, Git commit/push/merge trên repository đang làm việc.
+Các Git operations và deployment calls trong tests thuộc disposable fixtures/mocks.
+
+### Các bước Infrastructure CI đã chạy local
+
+Python 3.10, PyYAML 6.0.3 và jsonschema 4.25.1 trên Windows; Docker Linux chạy các
+images pinned giống workflow cho PromQL/k6. Không gọi AWS account hoặc cluster thật.
+
+| Bước | Kết quả |
+|---|---|
+| `unittest discover -s k8s-manifests/tests -p 'test_*.py'` | 116/116 PASS, tăng 5 tests từ baseline; không skip |
+| `unittest discover -s monitoring/tests -p 'test_*.py'` | 30/30 PASS; không skip |
+| `run_context_matrix.py` | 5/5 contexts PASS: local, feature_push, main_push, pull_request, workflow_dispatch; mỗi context 116 + 30 tests, 0 failures/errors/skips |
+| `check_terraform.py` (source-only scratch copy, provider cache local) | Core/Add-ons validate PASS; 20/20 mocked plan tests PASS; fmt PASS |
+| `validate.py` | 11 objects và hai workflow contracts PASS |
+| Actionlint 1.7.12 trên cả ba workflows | PASS |
+| `schema_check.py`, kubeconform 0.8.0, pinned Rollouts v1.7.2 CRD | 24 standard resources và hai Rollouts PASS; không skip/error |
+| `validate_monitoring.py --schemas` | Monitoring contracts, 12-panel dashboard và hai pinned CRD schemas PASS |
+| `promql_test.py`, Prometheus v2.53.1 | 17 expressions và 17 scenarios PASS |
+| `k6_smoke_test.py`, k6 0.54.0 | 5/5 cases PASS, gồm success, error threshold và input caps |
+| `git diff --check` | PASS |
+
+Matrix kiểm runner command files giữ nguyên và chặn subprocess ngoài Git/Python,
+kết nối ngoài loopback nếu chưa mock. Logs của lượt hoàn tất nằm tại
+`%TEMP%/nt548-context-logs-sq4jjzn0/`, gồm `results.json` và năm logs theo context.
+Đây là kết quả chạy local; không trigger/rerun GitHub Actions bằng commit/push.
+
+Lệnh tái chạy Python suites và runner-context matrix:
+
+```powershell
+python -B -m unittest discover -s k8s-manifests/tests -p 'test_*.py' -v
+python -B -m unittest discover -s monitoring/tests -p 'test_*.py' -v
+python -B k8s-manifests/tests/run_context_matrix.py
+```
+
+Danh sách file sửa: `tests/manifest_fixture.py` (mới), `tests/test_cloud.py`,
+`tests/test_monitoring_integration.py`, `tests/test_branch_policy.py` và report này.
+Các đường dẫn `tests/` trong danh sách thuộc `k8s-manifests/`.
+
 ## Sửa test isolation trên Pull Request — 04/12/2026
 
 Baseline `8be9f1a` gồm cả Terraform cross-platform checksums và PromQL Docker permissions

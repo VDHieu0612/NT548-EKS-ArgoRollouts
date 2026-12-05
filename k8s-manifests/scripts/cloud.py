@@ -143,6 +143,29 @@ def cluster(cfg):
         yield kube
 
 
+def require_kubernetes_permission(kube, verb, resource, *, subresource=None, resource_name=None, namespace="app"):
+    """Check TYPE[/NAME] with a distinct --subresource; only an explicit yes allows."""
+    if not resource or "/" in resource or any(value is not None and (not value or "/" in value)
+                                            for value in (subresource, resource_name)):
+        raise ValueError("Pass resource, subresource and resource_name as separate nonempty fields.")
+    target = resource if resource_name is None else f"{resource}/{resource_name}"
+    args = ["auth", "can-i", verb, target]
+    if subresource is not None:
+        args.append(f"--subresource={subresource}")
+    if namespace is not None:
+        args += ["-n", namespace]
+    try:
+        allowed = kube(*args).strip() == "yes"
+    except ValueError:
+        allowed = False
+    if not allowed:
+        permission = resource + (f"/{subresource}" if subresource is not None else "")
+        if resource_name is not None:
+            permission += f" named {resource_name}"
+        scope = f"in {namespace}" if namespace is not None else "at cluster scope"
+        raise ValueError(f"Missing Kubernetes authorization: {verb} {permission} {scope}.")
+
+
 def preflight(kube, root=ROOT):
     # Namespace/controller installation remains owned by infrastructure admins.
     kube("get", "namespace", "app")
@@ -170,14 +193,10 @@ def preflight(kube, root=ROOT):
         raise ValueError("Terraform-managed ingress-nginx LoadBalancer has no address yet; check infrastructure events/IAM/network.")
     permissions = [(verb, resource) for resource in ("deployments.apps", "services", "ingresses.networking.k8s.io", "rollouts.argoproj.io")
                    for verb in ("get", "create", "patch")]
-    permissions += [("list", "pods"), ("get", "pods"), ("create", "pods/exec")]
+    permissions += [("list", "pods"), ("get", "pods")]
     for verb, resource in permissions:
-        try:
-            allowed = kube("auth", "can-i", verb, resource, "-n", "app").strip() == "yes"
-        except ValueError:
-            allowed = False
-        if not allowed:
-            raise ValueError(f"Missing Kubernetes authorization: {verb} {resource} in app.")
+        require_kubernetes_permission(kube, verb, resource)
+    require_kubernetes_permission(kube, "create", "pods", subresource="exec")
     monitoring_preflight(kube, root)
     print("Preflight passed: AWS account, endpoint/API, authorization, node architecture, controllers and Monitoring prerequisites.")
 
