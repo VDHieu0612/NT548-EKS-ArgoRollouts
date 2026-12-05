@@ -16,6 +16,19 @@ override_resource {
   values = { arn = "arn:aws:iam::123456789012:role/nt548-dev-publisher" }
 }
 
+# Plan-time policy ARNs require Terraform >= 1.11; CI pins 1.17.1.
+override_resource {
+  target          = aws_iam_policy.ci["publisher"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/nt548-dev-publisher" }
+}
+
+override_resource {
+  target          = aws_iam_policy.ci["deployer"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/nt548-dev-deployer" }
+}
+
 variables {
   aws_account_id                    = "123456789012"
   provisioner_principal_arn         = "arn:aws:iam::123456789012:user/nt548-provisioner"
@@ -38,12 +51,29 @@ run "shared_dev_architecture" {
     error_message = "Publisher and deployer must use separate roles and attachments."
   }
   assert {
-    condition     = jsondecode(aws_iam_role.ci["publisher"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-publish" && jsondecode(aws_iam_role.ci["deployer"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:VDHieu0612/NT548-EKS-ArgoRollouts:environment:dev-deploy"
-    error_message = "Trust must match each exact repository Environment."
+    condition     = jsondecode(aws_iam_role.ci["publisher"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-publish" && jsondecode(aws_iam_role.ci["deployer"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-deploy"
+    error_message = "Trust must match the CloudTrail immutable subject for each exact Environment."
   }
   assert {
-    condition     = jsondecode(aws_iam_role.ci["publisher"].assume_role_policy).Statement[0].Action == "sts:AssumeRoleWithWebIdentity" && jsondecode(aws_iam_role.ci["deployer"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
-    error_message = "Require GitHub web identity and the STS audience."
+    condition = alltrue([for role, environment in { publisher = "dev-publish", deployer = "dev-deploy" } : jsondecode(aws_iam_role.ci[role].assume_role_policy) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Effect    = "Allow"
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Principal = { Federated = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+        Condition = {
+          StringEquals = {
+            "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub" = "repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:${environment}"
+          }
+        }
+      }]
+    }])
+    error_message = "Both complete trust policies must retain one exact GitHub principal, action, audience and Environment; no extra grants."
+  }
+  assert {
+    condition     = alltrue([for role in ["publisher", "deployer"] : aws_iam_role.ci[role].name == "nt548-dev-${role}" && aws_iam_role.ci[role].max_session_duration == 3600 && aws_iam_role.ci[role].permissions_boundary == aws_iam_policy.ci[role].arn && aws_iam_role_policy_attachment.ci[role].policy_arn == aws_iam_policy.ci[role].arn]) && output.github_repository == "VDHieu0612/NT548-EKS-ArgoRollouts"
+    error_message = "Preserve role names, session limits, per-role boundaries/attachments and the plain GitHub repository output."
   }
   assert {
     condition     = toset(jsondecode(aws_iam_policy.ci["publisher"].policy).Statement[1].Resource) == toset(["arn:aws:ecr:us-east-1:123456789012:repository/nt548/backend", "arn:aws:ecr:us-east-1:123456789012:repository/nt548/frontend"])
@@ -86,6 +116,73 @@ run "wildcard_repository" {
   command = plan
   variables { github_repository = "VDHieu0612/*" }
   expect_failures = [var.github_repository]
+}
+
+run "immutable_repository_inputs" {
+  command = plan
+  variables {
+    github_repository          = "another-owner/another-repo"
+    github_repository_owner_id = "12345"
+    github_repository_id       = "67890"
+  }
+  assert {
+    condition     = alltrue([for role, environment in { publisher = "dev-publish", deployer = "dev-deploy" } : jsondecode(aws_iam_role.ci[role].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:another-owner@12345/another-repo@67890:environment:${environment}"])
+    error_message = "Both subjects must use the supplied names and immutable IDs, with fixed role Environments."
+  }
+}
+
+run "ids_must_not_be_embedded_in_repository_name" {
+  command = plan
+  variables { github_repository = "VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634" }
+  expect_failures = [var.github_repository]
+}
+
+run "wildcard_owner_id" {
+  command = plan
+  variables { github_repository_owner_id = "*" }
+  expect_failures = [var.github_repository_owner_id]
+}
+
+run "wildcard_repository_id" {
+  command = plan
+  variables { github_repository_id = "*" }
+  expect_failures = [var.github_repository_id]
+}
+
+run "empty_owner_id" {
+  command = plan
+  variables { github_repository_owner_id = "" }
+  expect_failures = [var.github_repository_owner_id]
+}
+
+run "empty_repository_id" {
+  command = plan
+  variables { github_repository_id = "" }
+  expect_failures = [var.github_repository_id]
+}
+
+run "nonnumeric_owner_id" {
+  command = plan
+  variables { github_repository_owner_id = "181483534:environment:other" }
+  expect_failures = [var.github_repository_owner_id]
+}
+
+run "nonnumeric_repository_id" {
+  command = plan
+  variables { github_repository_id = "1460299634:ref:refs/heads/main" }
+  expect_failures = [var.github_repository_id]
+}
+
+run "zero_owner_id" {
+  command = plan
+  variables { github_repository_owner_id = "0" }
+  expect_failures = [var.github_repository_owner_id]
+}
+
+run "zero_repository_id" {
+  command = plan
+  variables { github_repository_id = "0" }
+  expect_failures = [var.github_repository_id]
 }
 
 run "ecr_retention_and_names" {

@@ -63,6 +63,11 @@ switches `AWS_PUBLISH_ENABLED`, `MANIFEST_PUSH_ENABLED`, `CD_ENABLED` khởi đ�
 Writer không có Environment riêng. Nếu main bắt buộc PR, giữ writer tắt, publish image,
 review PR cập nhật manifest rồi deploy-existing; không nới Branch Protection.
 
+Trust OIDC dùng immutable owner ID `181483534` và repository ID `1460299634`,
+vẫn ràng buộc riêng `dev-publish`/`dev-deploy`. Nếu hạ tầng đã chạy và publish bị
+`AssumeRoleWithWebIdentity: AccessDenied`, làm theo [cập nhật trust hiện tại](k8s-manifests/docs/RUNBOOK.md#40-sửa-immutable-oidc-subject-trên-hạ-tầng-đang-chạy)
+để review đúng hai IAM updates; không triển khai lại Core/Add-ons từ đầu.
+
 Core state `dev-core.tfstate` và Add-ons state `dev-addons.tfstate` là local, workspace
 `default`, có người quản lý/backup chung. Không chạy root dev cũ hoặc dùng state trống để
 nhận tài nguyên đang tồn tại. Giữ tên ECR không đồng nghĩa giữ images sau destroy/recreate.

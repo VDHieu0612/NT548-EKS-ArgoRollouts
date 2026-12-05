@@ -1,6 +1,8 @@
 locals {
   github_oidc_provider_arn = var.existing_github_oidc_provider_arn == null ? aws_iam_openid_connect_provider.github[0].arn : var.existing_github_oidc_provider_arn
-  ci_environments          = { publisher = "dev-publish", deployer = "dev-deploy" }
+  # Keep the plain repository name separate from the immutable OIDC repo segment.
+  github_oidc_repository = "${replace(var.github_repository, "/", "@${var.github_repository_owner_id}/")}@${var.github_repository_id}"
+  ci_environments        = { publisher = "dev-publish", deployer = "dev-deploy" }
 }
 
 # Account-wide provider: reuse explicitly without taking ownership automatically.
@@ -25,7 +27,7 @@ resource "aws_iam_role" "ci" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:environment:${each.value}"
+          "token.actions.githubusercontent.com:sub" = "repo:${local.github_oidc_repository}:environment:${each.value}"
         }
       }
     }]

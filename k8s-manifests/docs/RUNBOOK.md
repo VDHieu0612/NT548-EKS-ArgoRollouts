@@ -1,6 +1,6 @@
 # RUNBOOK — dev chung, AWS Personal và GitHub OIDC
 
-Cập nhật 04/12/2026 (Asia/Saigon). Đây là hướng dẫn cho người vận hành;
+Cập nhật OIDC 05/12/2026 (Asia/Saigon). Đây là hướng dẫn cho người vận hành;
 phiên chỉnh sửa chỉ chạy kiểm tra local, không apply/destroy/push hay thay GitHub Settings.
 
 ## 1. Kiến trúc và quyền sở hữu
@@ -27,7 +27,8 @@ và dashboard ConfigMap `monitoring/nt548-backend-rollout-dashboard`. Minh quả
 source query/ngưỡng/dashboard; application Deployer chỉ đọc Monitoring và apply app.
 
 Hai role `nt548-dev-publisher`/`nt548-dev-deployer` chỉ trust web identity của đúng
-repository và Environment tương ứng, audience `sts.amazonaws.com`, session một giờ.
+immutable repository (owner ID `181483534`, repository ID `1460299634`) và Environment
+tương ứng, audience `sts.amazonaws.com`, session một giờ.
 Mỗi role dùng chính policy hẹp của mình làm permissions boundary. Publisher không có
 EKS Access Entry; Deployer chỉ group `nt548-deployer`, không cluster-admin/đọc Secrets.
 Provisioner có Access Entry quản trị Kubernetes, dùng để apply cả hai roots.
@@ -39,11 +40,13 @@ Việc giữ tên ECR không giữ lại repository hoặc images một cách t�
 không chuyển ownership/state. Các backend mới chưa chứa mapping của root dev gộp hoặc
 root feature cũ. Không chạy apply vào backend trống khi tài nguyên cùng tên đã tồn tại.
 
-Local đã kiểm tra sự tồn tại ở các đường dẫn chuẩn cũ/mới: không thấy state/backup tại
+Trong lần rà soát 04/12/2026, local kiểm tra các đường dẫn chuẩn cũ/mới: không thấy state/backup tại
 root dev cũ, state core/add-ons feature, hoặc hai state dev mới. Không đọc nội dung state,
 không kiểm tra state ngoài repo, không gọi AWS để xác minh tài nguyên. Đây không phải
 kết luận account trống. Hiếu đã xác nhận không cần duy trì dev cũ; vẫn cần operator
-kiểm tra nguồn state có thẩm quyền và AWS trước khi lập plan thật.
+kiểm tra nguồn state có thẩm quyền và AWS trước khi lập plan thật. Đến 05/12/2026,
+operator đã xác nhận Core/Add-ons/Bootstrap Monitoring hoàn thành; sửa OIDC trên
+hạ tầng hiện tại theo mục 4.0, dùng đúng state đã apply và giữ nguyên tài nguyên.
 
 Nếu còn state/tài nguyên: dừng apply, kiểm kê bằng phiên có quyền và quyết định riêng
 một trong các phương án: tiếp tục dùng ownership cũ; lập kế hoạch migration/import có
@@ -59,7 +62,8 @@ trống vào cùng account. Thiết kế remote backend dùng chung là công vi
 ## 3. Chuẩn bị công cụ, account và input
 
 Cần AWS CLI v2, Terraform >=1.9,<2, Python >=3.10, Git; Node 22 cho kiểm tra app.
-Local dùng Terraform 1.17.1. Đăng nhập AWS theo SSO/profile của nhóm, không gửi credentials
+Mocked regression tests cần Terraform >=1.11 để override ARN tại plan; CI/local dùng 1.17.1.
+Đăng nhập AWS theo SSO/profile của nhóm, không gửi credentials
 vào chat hoặc repository. Core apply/destroy có IAM/OIDC/access-entry mutations nên cần
 phiên quản trị đáng tin cậy, xem `iam-personal/HUONG_DAN.txt`.
 
@@ -76,6 +80,12 @@ python -B k8s-manifests/scripts/prepare_dev.py --account-id $accountId --provisi
 Helper tạo ignored `dev.auto.tfvars.json` trong cả Core/Add-ons, chỉ chứa input không
 phải secret; không gọi AWS/Terraform. Lặp `--api-cidr` nếu cần. `--replace` chỉ dùng sau
 review file cũ. Mật khẩu Grafana không có default và không nằm trong helper này.
+Hai helpers `prepare_dev.py`/`iam-personal/prepare_personal.py` xuất cả
+`github_repository=VDHieu0612/NT548-EKS-ArgoRollouts`,
+`github_repository_owner_id=181483534`, `github_repository_id=1460299634` (IDs dạng string).
+Các flags tương ứng là `--github-repository`, `--github-repository-owner-id`,
+`--github-repository-id`. Tên repo không chứa `@ID`; IDs phải là số nguyên dương,
+không rỗng/wildcard. Khi rename/transfer/recreate phải xác minh lại tên và cả hai ID.
 
 Admin kiểm tra GitHub OIDC provider account-wide trước. Nếu đã có provider với URL
 `https://token.actions.githubusercontent.com`, audience phải chứa `sts.amazonaws.com`:
@@ -130,6 +140,78 @@ Add-ons dùng Argo Rollouts chart 2.37.7, ingress-nginx 4.15.1/LoadBalancer và
 kube-prometheus-stack 61.3.2. Namespace/RBAC do Terraform quản lý; không apply lại
 chúng từ application pipeline. State/plan có thể chứa Grafana password dù marked sensitive.
 Không commit/chụp/chia sẻ state, plan, kubeconfig hay secret values.
+
+### 4.0. Sửa Immutable OIDC Subject trên hạ tầng đang chạy
+
+Ngày 05/12/2026, Backend CI/CD #11 đã qua request validation/test/Environment approval
+nhưng fail ở `aws-actions/configure-aws-credentials`. Theo CloudTrail do operator cung cấp:
+`AssumeRoleWithWebIdentity`, `AccessDenied`, `2026-12-05T05:51:12Z`
+(12:51:12 Asia/Saigon), role `nt548-dev-publisher`. Trust cũ thiếu `@owner_id`/`@repo_id`,
+nên `StringEquals` không khớp subject thực tế. Repo tạo ngày 16/11/2026 nằm trong nhóm
+dùng [immutable subjects của GitHub](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims).
+
+Trust sau sửa phải dùng đúng một subject cho từng role:
+
+| Role | `token.actions.githubusercontent.com:sub` |
+|---|---|
+| `nt548-dev-publisher` | `repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-publish` |
+| `nt548-dev-deployer` | `repo:VDHieu0612@181483534/NT548-EKS-ArgoRollouts@1460299634:environment:dev-deploy` |
+
+Giữ `StringEquals`, audience `sts.amazonaws.com`, GitHub federated provider,
+`sts:AssumeRoleWithWebIdentity`, session 3600s, mỗi role một policy/boundary riêng.
+Workflows nhận subject từ GitHub nên không cần sửa YAML, AWS_ROLE_ARN hoặc approvals.
+Branch restriction `main` trên cả hai Environments vẫn bắt buộc.
+
+Chỉ dùng checkout/backend/state đã apply Core thành công và workspace `default`.
+Giữ nguyên account, provisioner ARN, CIDRs, provider ownership và các inputs đã apply.
+Defaults mới đủ cho input cũ chưa có hai ID; nếu có override từ tfvars/TF_VAR/CLI,
+review để tên repo và hai ID khớp bảng trên. Không chạy `prepare_dev.py --replace`
+cho bản sửa này vì helper còn ghi input Add-ons. Không đổi
+`existing_github_oidc_provider_arn` nếu Core đang sở hữu provider; đổi null sang ARN
+sẽ thay lifecycle ngoài phạm vi sửa trust. Không dùng snapshot trống hoặc plan cũ.
+
+Operator dùng phiên IAM admin/bootstrap hiện có quyền đọc để plan và
+`iam:UpdateAssumeRolePolicy` trên đúng hai CI roles để apply; provisioner guardrails
+vẫn chặn IAM mutations. Không nới guardrails/boundaries để vượt AccessDenied.
+Từ repo root trên PowerShell, chạy từng lệnh và dừng nếu có lỗi:
+
+```powershell
+aws sts get-caller-identity --query '{Account:Account,Arn:Arn}' --output json
+# Đối chiếu account/identity với state và phiên admin đã được cấp quyền.
+terraform -chdir=terraform/environments/dev/core init -input=false -lockfile=readonly
+terraform -chdir=terraform/environments/dev/core workspace show
+terraform -chdir=terraform/environments/dev/core validate
+terraform -chdir=terraform/environments/dev/core plan -input=false -out=oidc-subject-fix.tfplan
+terraform -chdir=terraform/environments/dev/core show -no-color oidc-subject-fix.tfplan
+```
+
+Điều kiện chấp nhận: **Plan: 0 to add, 2 to change, 0 to destroy**. Chỉ có
+`aws_iam_role.ci["publisher"]` và `aws_iam_role.ci["deployer"]` hiện
+`~ update in-place`; trong mỗi role chỉ `assume_role_policy` đổi giá trị `sub` từ
+tên repo cũ sang subject immutable ở bảng trên. Không có create/replace/delete,
+đổi permissions boundary, policy/attachment, OIDC provider, outputs hoặc tài nguyên khác.
+VPC/EKS/ECR/Add-ons/Monitoring/manifests không cần cập nhật. Tên/address/ARN role
+không đổi; sửa trust được cập nhật tại chỗ, không tái tạo IAM Role hay cluster.
+Provider AWS 5.100.0 đang khóa trong repo dùng `UpdateAssumeRolePolicy` cho thuộc tính
+này; xem [mã provider](https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/internal/service/iam/role.go#L328-L357).
+
+Nếu plan khác kỳ vọng, **không apply**. Kiểm tra sai backend/workspace/state trống
+(thường đề xuất tạo stack), input/provider ownership khác, drift hoặc thay source
+ngoài bản sửa; báo rõ từng thay đổi trước khi quyết định bước tiếp theo.
+Không dùng `-target`, `-replace`, `-refresh=false` hoặc import/state rm để che khác biệt.
+
+Chỉ sau khi operator đã review đúng saved plan, operator tự chạy:
+
+```powershell
+terraform -chdir=terraform/environments/dev/core apply oidc-subject-fix.tfplan
+aws iam get-role --role-name nt548-dev-publisher --query 'Role.AssumeRolePolicyDocument' --output json
+aws iam get-role --role-name nt548-dev-deployer --query 'Role.AssumeRolePolicyDocument' --output json
+```
+
+Đối chiếu hai trust policies, boundary/role ARN và Environment restrictions, rồi
+rerun job thất bại của #11 theo gates đã duyệt. Xác nhận publish assume role thành công;
+Deployer kiểm chứng khi operation thực sự gọi deploy. Không in JWT/credentials ra log.
+Không cần apply Add-ons hoặc bootstrap lại Monitoring. Phiên sửa source không chạy apply.
 
 ### 4.1. Bootstrap Monitoring trước app
 
