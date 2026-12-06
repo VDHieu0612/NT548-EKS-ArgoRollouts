@@ -1,7 +1,12 @@
 # RUNBOOK — dev chung, AWS Personal và GitHub OIDC
 
-Cập nhật OIDC 05/12/2026 (Asia/Saigon). Đây là hướng dẫn cho người vận hành;
+Cập nhật Writer/recovery 06/12/2026 (Asia/Saigon). Đây là hướng dẫn cho người vận hành;
 phiên chỉnh sửa chỉ chạy kiểm tra local, không apply/destroy/push hay thay GitHub Settings.
+
+**Trạng thái 06/12/2026:** operator xác nhận AWS đã destroy sau phiên kiểm chứng V1.
+V1 từng Healthy và OIDC từng pass là bằng chứng lịch sử, không chứng minh hạ tầng/images
+còn tồn tại. Tái dựng theo mục **4.2**, xác nhận V1 mới Healthy trước khi merge Backend V2.
+Mục 4.0 chỉ dành cho cập nhật trust trên hạ tầng còn chạy; không dùng plan 0/2/0 cho rebuild.
 
 ## 1. Kiến trúc và quyền sở hữu
 
@@ -251,6 +256,92 @@ Preflight trước app so sánh SM/AT live với source, chặn drift/dry-run/co
 analysis và kiểm Prometheus query API. Chưa yêu cầu app scrape ở bước này để V1 bootstrap
 không deadlock. Targets UP và request/analysis evidence kiểm sau app Ready/public smoke.
 
+### 4.2. Tái triển khai V1 sau destroy, trước Backend V2
+
+Các bước dưới đây dành cho operator trong phiên triển khai được duyệt; phiên sửa code
+không thực hiện chúng. Giữ kiến trúc, IAM/OIDC/boundaries, RBAC và Monitoring hiện tại.
+
+1. **Khóa gates và chốt source V1.** Hiếu giữ cả `AWS_PUBLISH_ENABLED`,
+   `MANIFEST_PUSH_ENABLED`, `CD_ENABLED` ở `false`; xử lý các run cũ trước khi mở lại.
+   Merge bản sửa tooling/Writer qua quy trình repo, nhưng **chưa merge thay đổi Backend
+   hoặc Frontend V2**. Chọn main có source ứng dụng V1 và các fixes OIDC/RBAC/Writer mới;
+   không dispatch từ commit V1 cũ thiếu các fixes đó. Có thể đối chiếu nội dung app:
+
+   ```powershell
+   $v1Source = Read-Host 'Full source commit đã kiểm chứng V1'
+   git diff --exit-code $v1Source main -- app/backend app/frontend
+   ```
+
+   Nếu có khác biệt, owner phải xác nhận vẫn là V1 trước khi publish. Không tự revert
+   phần việc của thành viên khác để tạo lại V1. Source SHA dùng làm tag mới là SHA của
+   run main hiện tại, không nhất thiết bằng tag V1 của phiên trước.
+
+2. **Core.** Kiểm account, state có thẩm quyền sau destroy, inputs/CIDRs và ownership
+   của GitHub OIDC provider theo mục 2–3; không tự xóa state, đổi workspace, import hoặc
+   tạo trùng provider. Dùng root `terraform/environments/dev/core`, workspace default,
+   init/plan/review/apply theo mục 4 bằng phiên admin/bootstrap hiện có. Rebuild sẽ có
+   resource creates theo state thực tế; không áp tiêu chí 0 add / 2 change / 0 destroy
+   của bản sửa trust cũ, không dùng target để che drift hoặc bỏ dependency.
+
+3. **Add-ons và outputs mới.** Chỉ sau Core thành công, plan/review/apply Add-ons theo
+   mục 4 với đúng Core state và input Grafana được bảo vệ. Kiểm nodes/controllers,
+   namespaces/RBAC, ingress class và LoadBalancer. Xuất lại `deployment_config`,
+   `publisher_role_arn`, `deployer_role_arn`; Hiếu đối chiếu repo/Environment variables
+   theo mục 5. Cùng tên/ARN/URI sau recreate không chứng minh cluster hoặc images cũ còn.
+   Không thay policy, trust, access groups hoặc mở thêm endpoint để vượt lỗi.
+
+4. **Bootstrap Monitoring.** Provisioner chạy render → server dry-run → apply theo
+   mục 4.1 sau khi CRDs/namespace từ Add-ons sẵn sàng. Kiểm ServiceMonitor `app/backend`,
+   AnalysisTemplate `app/success-rate`, Prometheus query API và dashboard. Không dùng
+   operation bootstrap của Actions để cài Monitoring; Deployer chỉ đọc prerequisites.
+   Chưa đòi app scrape trước app tồn tại; scrape/request evidence cần kiểm sau deploy.
+
+5. **Publish lại cả hai V1.** Khi infra và config mới đã sẵn sàng, chỉ bật
+   `AWS_PUBLISH_ENABLED=true`; giữ Writer/CD `false`. Chạy **Backend CI/CD** và
+   **Frontend CI/CD**, chọn **main**, operation **bootstrap**. Giữ main ổn định trong
+   cửa sổ này; ghi full `source_sha`, repository và digest của từng run. Nếu hai run
+   dùng SHA khác nhau, lưu đúng SHA theo component. Kiểm ECR read-only cho từng tag;
+   nếu tag đã tồn tại thì xử lý mục 7.1, không overwrite/delete để publish lại.
+   Chỉ source app chưa có V2 được phép dùng cho baseline này. Sau cả hai publish thành
+   công, tắt `AWS_PUBLISH_ENABLED`; Writer/CD vẫn `false`.
+
+6. **Manifest PR V1 mới.** Manifests trong Git có thể vẫn chứa URI/tag của hạ tầng đã
+   destroy; không reset về placeholders. Lấy URI từ Core outputs mới, SHA từ publish
+   tương ứng và xác minh account/region/repository/source/digest trước khi sửa. Từ main
+   mới nhất, tạo nhánh PR theo policy repo, working tree sạch rồi chạy từng lệnh:
+
+   ```powershell
+   $backendRepoUri = Read-Host 'ECR_BACKEND_URI từ Core outputs mới'
+   $frontendRepoUri = Read-Host 'ECR_FRONTEND_URI từ Core outputs mới'
+   $backendSha = Read-Host 'Full source_sha của Backend bootstrap thành công'
+   $frontendSha = Read-Host 'Full source_sha của Frontend bootstrap thành công'
+   python -B k8s-manifests/tests/update_image.py --component backend --source-sha $backendSha --image "${backendRepoUri}:$backendSha" --branch main --write
+   python -B k8s-manifests/tests/update_image.py --component frontend --source-sha $frontendSha --image "${frontendRepoUri}:$frontendSha" --branch main --write
+   git diff -- k8s-manifests/rollouts
+   ```
+
+   Helper hỗ trợ cập nhật URI/SHA đã có; `--allow-bootstrap` chỉ cần khi source thật sự
+   còn đúng initial image token. Nó không cho bỏ qua ancestry/stale-source guards.
+   Nếu tooling/source đổi sau publish và helper từ chối, publish từ main mới với tag
+   mới hoặc review provenance riêng; không nới guard. Operator review đúng hai image
+   scalars, chạy CI rồi merge PR theo policy; không tự động commit/push trong helper.
+
+7. **Deploy và nghiệm thu V1.** Giữ Publish/Writer `false`, bật `CD_ENABLED=true` và
+   chạy một workflow **main → deploy-existing**; nó reconcile cả hai components từ
+   latest main. Duyệt `dev-deploy`, xác nhận RBAC/Monitoring preflight, ECR existence,
+   toàn bộ server dry-runs, app readiness, public smoke và Monitoring evidence.
+   Kiểm hai Rollouts **Healthy**, Pods Ready và image references đúng manifests mới;
+   targets UP/request series ngoài health phải có. Không dùng kết quả Healthy của
+   cluster đã destroy làm acceptance. Tắt CD sau khi job hoàn tất.
+
+8. **Chỉ sau V1 mới Healthy mới chuẩn bị V2/Writer acceptance.** Hiếu phải xác nhận
+   Settings mục 5, gồm token write theo ruleset main và hai Environment protections,
+   trước khi bật `MANIFEST_PUSH_ENABLED`. Nếu ruleset yêu cầu manifest PR và không cho
+   bot push, giữ Writer tắt; không thêm bypass/PAT hoặc giảm protection. Sau đó mới
+   merge Backend V2; có thể nghiệm thu lần đầu với Publish/Writer `true`, CD `false`,
+   xác minh bot commit chỉ đổi image Backend rồi dùng deploy-existing để triển khai.
+   Đối chiếu source V2/runtime và Monitoring với owner; không sửa source của họ ở đây.
+
 ## 5. Danh sách GitHub Settings gửi Hiếu
 
 Chỉ tạo hai Environments. Các giá trị chung đặt ở Repository Variables vì job writer
@@ -454,7 +545,7 @@ Giữ `MANIFEST_PUSH_ENABLED=false`, bật publish, CD=false và chạy bootstra
 Operator lấy source SHA từ run thành công, xác minh image trên ECR, cập nhật manifest
 trong working tree sạch với helper `tests/update_image.py --component backend|frontend
 --source-sha SHA --image ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/nt548/COMPONENT:SHA
---branch main --allow-bootstrap --write`.
+--branch main --write`. Chỉ thêm `--allow-bootstrap` nếu source còn đúng initial image token.
 
 Helper chỉ sửa local; nó kiểm tra ancestry/stale tooling và giữ comments/bytes. Chạy khi
 source/tooling không dirty; sau đó mở PR theo quy trình repo, review đúng hai image scalars,
@@ -465,6 +556,44 @@ commit source mới, publish SHA mới và review lại. Không sửa tag immuta
 Nếu writer đã fail sau publish, image vẫn còn ECR. Có thể dùng PR như trên và deploy-existing;
 rerun publish cùng SHA sẽ cố ý bị từ chối. Nếu muốn dùng writer tự động, phải kiểm tra rules
 cho phép trước khi bật gate. Không tự tạo Environment thứ ba cho manifest job.
+
+### 7.1. Recovery không publish trùng immutable tag
+
+Đầu tiên ghi lại run/SHA/component, trạng thái publish/manifest/deploy, ECR tag/digest
+và desired Git HEAD. Ví dụ kiểm read-only bằng session đúng account:
+
+```powershell
+$component = Read-Host 'backend hoặc frontend'
+$sourceSha = Read-Host 'Full source_sha của run cần kiểm tra'
+aws sts get-caller-identity --query '{Account:Account,Arn:Arn}' --output json
+aws ecr describe-images --repository-name "nt548/$component" --image-ids "imageTag=$sourceSha" --region us-east-1 --output json
+```
+
+Chỉ `ImageNotFoundException` từ đúng account/repository mới là bằng chứng tag absent;
+AccessDenied, lỗi credentials/network hoặc lỗi job không chứng minh chưa push. Publisher
+push image trước bước verify ECR và xuất outputs, nên job đỏ vẫn có thể để lại image.
+
+| Tình huống | Tiếp tục bằng quy trình hiện có |
+|---|---|
+| Publish fail trước push, xác minh tag thật sự chưa tồn tại | Sửa nguyên nhân, retry publish cùng SHA nếu source/context vẫn phù hợp; không bỏ quality/Environment gates |
+| Publish fail sau push hoặc tag đã tồn tại nhưng chưa có receipt | Không rerun release/publish cùng SHA. Kiểm source/digest và ancestry, cập nhật manifest qua reviewed PR bằng updater như mục 7, rồi deploy-existing; hoặc publish source commit mới với tag mới |
+| Publish success, Writer fail | Nếu source chưa stale và publish outputs còn dùng được, rerun chỉ Writer/failed jobs, giữ outputs publish success. Không Re-run all vì sẽ chạy lại publish |
+| Writer bị branch protection/token policy từ chối | Giữ Writer tắt, dùng reviewed manifest PR cho image đã publish; không force push, thêm PAT/bypass hay nới branch rules |
+| Main advance trong lúc publish/Writer | Writer tự retry khi chỉ có thay đổi không liên quan, tối đa 3 attempts. Nếu source/tooling liên quan đã đổi, không ép image cũ qua guard; CI/publish từ main mới với tag mới |
+| Writer success, deploy fail trước hoặc trong dry-run | Giữ manifest/ECR, sửa prerequisites qua owner rồi chạy deploy-existing mới trên main. Không republish hoặc tự revert Git |
+| Writer success, deploy fail sau apply/smoke/evidence | Kiểm rollout/images/Pods/AnalysisRun vì V2 có thể đang chạy/Paused. Giữ Git/ECR, xử lý traffic/prerequisites rồi deploy-existing; không tự promote/undo hoặc coi job đỏ là rollback |
+
+GitHub giữ outputs của jobs không rerun khi rerun failed/specific jobs; rerun dùng
+cùng SHA/ref gốc ([GitHub reruns](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs?tool=webui)).
+Không suy publish success từ việc image tồn tại; có thể đã lỗi sau push và chưa có
+outputs. `deploy-existing` **chỉ** reconcile images đã nằm trong Git, không lấy tag từ
+ECR để cập nhật Git. Không cần workflow, credentials hoặc recovery mechanism mới.
+
+Writer hiện kiểm mọi image bằng production `image_sha()` trước `write_manifest`,
+kể cả explicit `--image`: account/region/repository/component phải khớp config,
+tag phải bằng full `--source-sha`; receipt nếu được truyền cũng phải khớp. Workflow
+hiện tại không truyền `--image` và vẫn dùng đường dựng URI mặc định. Không dùng một
+URI khác account/repository để xử lý recovery hoặc bỏ qua việc xác minh outputs mới.
 
 ## 8. Demo Argo Rollouts và rollback
 

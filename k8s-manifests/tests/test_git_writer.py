@@ -1,61 +1,12 @@
-from pathlib import Path
 import subprocess
-import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from writer_fixture import WriterFixture
 import git_writer
-from github_fixture import isolate_github
 
 
-class WriterTests(unittest.TestCase):
-    def git(self, repo, *args):
-        return subprocess.check_output(["git", "-C", str(repo), "-c", "commit.gpgsign=false",
-            "-c", f"core.hooksPath={self.base / 'no-hooks'}", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args], text=True, stderr=subprocess.PIPE).strip()
-
-    def commit(self, repo):
-        self.git(repo, "add", ".")
-        self.git(repo, "commit", "--quiet", "-m", "Fixture")
-        return self.git(repo, "rev-parse", "HEAD")
-
-    def setUp(self):
-        isolate_github(self)
-        self.temp = tempfile.TemporaryDirectory(prefix="nt548-writer-")
-        self.base = Path(self.temp.name)
-        self.repo = self.base / "source"
-        self.repo.mkdir()
-        self.git(self.repo, "init", "--quiet", "--template=")
-        self.git(self.repo, "branch", "-M", "main")
-        for component in ("backend", "frontend"):
-            path = self.repo / f"app/{component}/source.js"
-            path.parent.mkdir(parents=True)
-            path.write_text("v1")
-        self.old = self.commit(self.repo)
-        for component, name in (("backend", "backend-canary"), ("frontend", "frontend-bluegreen")):
-            path = self.repo / f"k8s-manifests/rollouts/{name}.yaml"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"apiVersion: argoproj.io/v1alpha1\nkind: Rollout\nmetadata:\n  name: {component}\n  namespace: app\nspec:\n  template:\n    spec:\n      containers:\n        - name: {component}\n          image: {self.image(component, self.old)}\n")
-        self.commit(self.repo)
-        (self.repo / "app/backend/source.js").write_text("v2")
-        self.sha = self.commit(self.repo)
-        self.remote = self.base / "origin.git"
-        self.git(self.repo, "clone", "--bare", str(self.repo), str(self.remote))
-        self.git(self.repo, "remote", "add", "origin", str(self.remote))
-        self.peer = self.base / "peer"
-        self.git(self.repo, "clone", str(self.remote), str(self.peer))
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    @staticmethod
-    def image(component, sha):
-        return f"123456789012.dkr.ecr.us-east-1.amazonaws.com/nt548/{component}:{sha}"
-
-    def write(self):
-        return git_writer.write_manifest("backend", self.sha, self.image("backend", self.sha), repo=self.repo, branch="main")
-
+class WriterTests(WriterFixture):
     def test_image_commit_only_changes_one_manifest_and_rerun_adds_no_commit(self):
         head = self.write()
         self.assertEqual(self.git(self.remote, "diff-tree", "--no-commit-id", "--name-only", "-r", head), "k8s-manifests/rollouts/backend-canary.yaml")
@@ -68,10 +19,8 @@ class WriterTests(unittest.TestCase):
             nonlocal raced
             if args[:2] == ["git", "push"] and not raced:
                 raced = True
-                path = self.peer / "k8s-manifests/rollouts/frontend-bluegreen.yaml"
-                path.write_text(path.read_text().replace(self.old, self.sha))
-                self.commit(self.peer)
-                self.git(self.peer, "push", "origin", "main")
+                result, _ = self.cli("frontend", repo=self.peer)
+                self.assertEqual(result.returncode, 0, result.stderr)
             return real_run(args, *a, **kw)
         with patch.object(git_writer.subprocess, "run", concurrent):
             self.write()
@@ -122,6 +71,23 @@ class WriterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             git_writer.write_manifest("backend", self.sha, self.image("backend", self.sha), repo=self.repo, branch=branch)
         self.assertEqual(self.git(self.remote, "rev-parse", branch), before)
+
+    def test_busy_main_exhausts_bounded_retries_without_force_push(self):
+        real_run = subprocess.run
+        pushes = []
+        def concurrent(args, *a, **kw):
+            if args[:2] == ["git", "push"]:
+                pushes.append(args)
+                (self.peer / "unrelated.txt").write_text(str(len(pushes)), encoding="utf8")
+                self.commit(self.peer)
+                self.git(self.peer, "push", "origin", "main")
+            return real_run(args, *a, **kw)
+        with patch.object(git_writer.subprocess, "run", concurrent):
+            with self.assertRaisesRegex(ValueError, "Target kept advancing"):
+                self.write()
+        self.assertEqual(len(pushes), 3)
+        self.assertFalse(any(any(arg.startswith(("--force", "+")) for arg in command) for command in pushes))
+        self.assertIn(self.old, self.git(self.remote, "show", "main:k8s-manifests/rollouts/backend-canary.yaml"))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from common import ROOT, run, output, config, repository, verify_repository_fingerprint
+from common import ROOT, run, output, config, repository, image_sha, verify_repository_fingerprint
 from branch_policy import validate_branch, profile
 from update_image import plan_update, write_update
 
@@ -57,14 +57,14 @@ def write_manifest(component, source_sha, image, *, branch, repo=ROOT, attempts=
     raise ValueError("Target kept advancing; retry the workflow. No force push was attempted.")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--component", choices=["backend", "frontend"], required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--image", help="Defaults to validated configured ECR repository plus source SHA")
     parser.add_argument("--branch", required=True)
     parser.add_argument("--repository-fingerprint", help="Publisher receipt; workflow must supply this before writing Git")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         values = config()
         if values.get("DEPLOY_BRANCH") != args.branch:
@@ -73,7 +73,13 @@ if __name__ == "__main__":
         deployment_branch(values)
         if args.repository_fingerprint is not None:
             verify_repository_fingerprint(values, args.component, args.repository_fingerprint)
-        image = args.image or f"{repository(values, args.component)}:{args.source_sha}"
+        image = args.image if args.image is not None else f"{repository(values, args.component)}:{args.source_sha}"
+        if image_sha(values, args.component, image) != args.source_sha:
+            raise ValueError("Image tag must match the validated source SHA.")
         write_manifest(args.component, args.source_sha, image, branch=args.branch)
     except (ValueError, OSError) as error:
         sys.exit(f"Manifest update failed: {error}")
+
+
+if __name__ == "__main__":
+    main()
