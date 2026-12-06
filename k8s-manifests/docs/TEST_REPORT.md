@@ -1,5 +1,90 @@
 # TEST_REPORT — tích hợp Monitoring với Dev/OIDC
 
+## Sửa Manifest Writer và bổ sung recovery/rebuild V1 — 06/12/2026
+
+Nhánh local `fix/manifest-writer-image-validation`, baseline `00b8948`. Review nguồn
+tham chiếu nằm trong `temp/REVIEW.txt`, `temp/OPERATIONS.txt`, `temp/review_tests.py`.
+Hai tài liệu review ngày 05/12 được giữ như bằng chứng lịch sử; code và hướng dẫn mới
+ở git_writer.py và RUNBOOK mục 4.2/7.1 mới là trạng thái sau sửa. Operator xác nhận AWS
+đã destroy sau V1; phiên này không triển khai lại AWS hoặc xác nhận cluster Healthy mới.
+
+### Nguyên nhân và thay đổi production
+
+CLI kiểm receipt dựng từ config nhưng trước đây dùng trực tiếp explicit `--image`.
+Updater chỉ ràng buộc một account ID 12 chữ số bất kỳ, nên URI khác account vẫn có thể
+qua CLI với receipt của account trong config. Regression CLI thật trước sửa tái hiện
+exit 0; sau sửa URI sai bị từ chối và HEAD của remote tạm giữ nguyên.
+
+git_writer.main(argv=None) nay dùng production `image_sha()` trước write_manifest:
+AWS account, region, repository/component phải khớp config; full image SHA phải bằng
+`--source-sha`. Explicit image rỗng không còn fallback sang default. Receipt/branch/
+event, ancestry, stale-tooling, targeted edit và bounded/non-force push guards giữ nguyên.
+Workflow không truyền explicit image vẫn tương thích; không sửa YAML workflows.
+
+### Regression được đưa vào suite chính thức
+
+- `writer_fixture.py` dùng chung cho writer, CLI và publish tests; tận dụng
+  `manifest_fixture.manifest_tree()` để lấy cấu trúc đầy đủ của cả sáu manifests, gán
+  account/tag giả theo đúng container. Giữ fixtures độc lập với deployed image/tag.
+- Git repos/remotes/commit/push chỉ trong TemporaryDirectory. Strip ambient AWS/Git
+  config, không kế thừa runner command-file paths; Git chỉ cho file transport.
+- `test_writer_validation.py`: valid default/explicit paths cho cả hai components;
+  sai account/region/repository/component/SHA, tag ngắn/latest/digest/rỗng/newline,
+  config/receipt sai phải dừng trước write_manifest. CLI thật xác minh remote/output
+  không thay đổi khi bị từ chối; server pre-receive hook thật kiểm push denied.
+- `test_git_writer.py`: các assertions cũ giữ nguyên; concurrent update nay chạy CLI
+  Frontend thật trước Backend push, rồi kiểm retry giữ cả hai. Thêm case main advance
+  liên tục hết đúng ba attempts, không force push hoặc ghi stale manifest.
+- `test_release_publish.py`: git archive/extraction thật nhưng AWS/Docker strict mocks;
+  kiểm loại .env/node_modules/coverage/data/db, platform/revision/tag, publisher receipt
+  và CLI writer. Main đổi source trong publish -> writer stale reject. Post-push verify
+  fail -> chưa có receipt dù đã push giả lập; retry gặp tag tồn tại không build/push lại.
+- Các test deploy failure sau writer/Monitoring đã có trong suite và review fixtures
+  được tận dụng, không nhân bản toàn bộ 17 review scenarios thành unit tests trùng lặp.
+- `temp/review_tests.py` đổi reproducer sang yêu cầu reject cross-account URI và giữ
+  nguyên remote. Bộ này vẫn là review supplement, không phụ thuộc trong CI chính thức.
+
+Suite chính tăng từ 130 lên **142 tests** (12 mới). Không xóa/skip tests hoặc giảm
+assertions để làm CI pass. Code/fixtures dùng APIs tương thích Python 3.10.
+
+### Kết quả chạy local
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Full Python suites, Windows/Python 3.10 | 142 application/CI + 30 Monitoring PASS, không failure/error/skip |
+| Full Python suites, Linux/Python 3.12.3, Docker non-root, network none | 142 + 30 PASS, không failure/error/skip |
+| Supplement `python -B temp/review_tests.py` | 17/17 PASS; reproducer lỗi cũ nay xác nhận reject |
+| `check_terraform.py` | Core/Add-ons validate PASS; 20/20 mocked plan tests PASS; fmt PASS |
+| `validate.py`, Actionlint 1.7.12 | 11 object/contracts và ba workflows PASS |
+| `schema_check.py`, kubeconform 0.8.0, pinned Rollouts CRD | 24 standard resources và hai Rollouts PASS |
+| `validate_monitoring.py --schemas` | Contracts và hai pinned Monitoring CRD schemas PASS |
+| `promql_test.py`, Prometheus v2.53.1 | 17 expressions và 17 scenarios PASS |
+| `k6_smoke_test.py`, k6 0.54.0 | 5/5 cases PASS |
+| `git diff --check` | PASS |
+
+Hai Python suites chạy bằng harness `run_context_matrix.py --child`, chặn unmocked
+external process ngoài Git/Python và remote connections ngoài loopback. Linux dùng
+bản sao source không có state/tfvars/credentials; mount source read-only, copy vào thư
+mục do container user sở hữu rồi Git init local. Container cài đúng requirements.txt
+trong venv trước khi chạy tests với network none. Lần thử container ban đầu thiếu yaml
+và ownership Git đã được xử lý ở môi trường test, không sửa/nới guards production.
+Terraform helper chỉ init backend=false/validate và mocked plans trong scratch copy.
+
+### Recovery, tái triển khai và giới hạn
+
+RUNBOOK 7.1 phân biệt publish fail trước/sau push, outputs còn/không còn, writer bị
+denied/stale và deploy fail trước/sau apply. Dùng failed-job/writer retry khi publish
+đã success; nếu image tồn tại nhưng chưa có receipt thì dùng reviewed manifest PR
+hoặc source commit mới. Không Re-run all/publish lại cùng immutable tag, không coi
+deploy-existing là cơ chế cập nhật Git từ ECR; không xây dựng recovery workflow mới.
+
+RUNBOOK 4.2 yêu cầu giữ main/source app V1, tái dựng Core -> Add-ons -> Monitoring,
+xuất outputs mới, publish hai V1, cập nhật manifest PR và deploy-existing tới Healthy
+trước khi merge Backend V2. Chỉ nghiệm thu automatic Writer khi Hiếu xác nhận Settings.
+Không sửa app, Monitoring, Terraform, IAM/OIDC/RBAC, image references hoặc Settings.
+Chưa kiểm chứng token/branch policy trên GitHub, ECR publish hay EKS deploy sau rebuild;
+CI local không thay thế nghiệm thu cloud. Không commit/push/merge repository thật.
+
 ## Sửa fixtures sau Bootstrap V1 — 05/12/2026
 
 Nhánh `chore/bootstrap-v1-images`, baseline `613bbaa` (`chore(deploy): bootstrap V1
