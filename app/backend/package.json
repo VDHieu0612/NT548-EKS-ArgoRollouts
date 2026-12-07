@@ -16,7 +16,7 @@
   },
   "scripts": {
     "test": "jest  --detectOpenHandles --verbose --coverage ",
-    "start": "nodemon server.js",
+    "start": "nodemon start.js",
     "check": "prettier --check .",
     "format": "prettier --write .",
     "vercel-build": "echo yay"
