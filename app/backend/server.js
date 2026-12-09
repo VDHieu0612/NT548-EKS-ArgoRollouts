@@ -66,6 +66,16 @@ app.get('/error', (req, res) => {
 });
 
 // API route
+app.use('/api/posts', (req, res, next) => {
+  if (process.env.DEMO_BACKEND_FAILURE === 'true') {
+    return res.status(503).json({
+      error: 'Simulated backend failure',
+      version: appVersion,
+    });
+  }
+  next();
+});
+
 app.use('/api/posts', postsRouter);
 app.use('/api/auth', authRouter);
 
