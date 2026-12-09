@@ -15,6 +15,7 @@ export const createPostHandler = async (req, res) => {
       description,
       isFeaturedPost = false,
     } = req.body;
+    const authorId = req.user._id;
 
     // Validation - check if all fields are filled
     if (!title || !authorName || !imageLink || !description || !categories) {
@@ -41,6 +42,7 @@ export const createPostHandler = async (req, res) => {
     const post = new Post({
       title,
       authorName,
+      authorId,
       imageLink,
       description,
       categories,
@@ -97,6 +99,43 @@ export const getPostByCategoryHandler = async (req, res) => {
   }
 };
 
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const searchPostsHandler = async (req, res) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const category = typeof req.query.category === 'string' ? req.query.category : '';
+
+    if (!query) {
+      return res.status(HTTP_STATUS.BAD_REQUEST).json({ message: 'Search query is required.' });
+    }
+
+    if (category && !validCategories.includes(category)) {
+      return res
+        .status(HTTP_STATUS.BAD_REQUEST)
+        .json({ message: RESPONSE_MESSAGES.POSTS.INVALID_CATEGORY });
+    }
+
+    const searchRegex = new RegExp(escapeRegex(query), 'i');
+    const filters = [
+      {
+        $or: [
+          { title: searchRegex },
+          { authorName: searchRegex },
+          { description: searchRegex },
+        ],
+      },
+    ];
+
+    if (category) filters.push({ categories: category });
+
+    const posts = await Post.find(filters.length === 1 ? filters[0] : { $and: filters });
+    return res.status(HTTP_STATUS.OK).json(posts);
+  } catch (err) {
+    return res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err.message });
+  }
+};
+
 export const getLatestPostsHandler = async (req, res) => {
   try {
     const latestPosts = await Post.find().sort({ timeOfPost: -1 });
@@ -122,16 +161,27 @@ export const getPostByIdHandler = async (req, res) => {
   }
 };
 
+const isPostOwner = (post, userId) => {
+  return post.authorId && post.authorId.toString() === userId.toString();
+};
+
 export const updatePostHandler = async (req, res) => {
   try {
-    const updatedPost = await Post.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-    });
+    const post = await Post.findById(req.params.id);
 
-    // Validation - check if post exists
-    if (!updatedPost) {
+    if (!post) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({ message: RESPONSE_MESSAGES.POSTS.NOT_FOUND });
     }
+
+    if (!isPostOwner(post, req.user._id)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({ message: RESPONSE_MESSAGES.USERS.FORBIDDEN });
+    }
+
+    const updates = { ...req.body };
+    delete updates.authorId;
+    const updatedPost = await Post.findByIdAndUpdate(req.params.id, updates, {
+      new: true,
+    });
 
     res.status(HTTP_STATUS.OK).json(updatedPost);
   } catch (err) {
@@ -141,12 +191,17 @@ export const updatePostHandler = async (req, res) => {
 
 export const deletePostByIdHandler = async (req, res) => {
   try {
-    const post = await Post.findByIdAndDelete(req.params.id);
+    const post = await Post.findById(req.params.id);
 
-    // Validation - check if post exists
     if (!post) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({ message: RESPONSE_MESSAGES.POSTS.NOT_FOUND });
     }
+
+    if (!isPostOwner(post, req.user._id)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({ message: RESPONSE_MESSAGES.USERS.FORBIDDEN });
+    }
+
+    await Post.findByIdAndDelete(req.params.id);
 
     res.status(HTTP_STATUS.OK).json({ message: RESPONSE_MESSAGES.POSTS.DELETED });
   } catch (err) {

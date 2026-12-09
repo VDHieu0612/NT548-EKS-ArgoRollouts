@@ -1,6 +1,7 @@
-import axios from 'axios';
 import { ChangeEvent, FormEvent, useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
+import { api } from '@/lib/api';
+import { useAuth } from '@/contexts/auth-context';
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import navigateBackBlackIcon from '@/assets/svg/navigate-back-black.svg';
@@ -18,6 +19,9 @@ type FormData = {
   isFeaturedPost: boolean;
 };
 function AddBlog() {
+  const { postId } = useParams();
+  const isEdit = Boolean(postId);
+  const { user } = useAuth();
   const [selectedImage, setSelectedImage] = useState<string>('');
 
   const handleImageSelect = (imageUrl: string) => {
@@ -93,24 +97,56 @@ function AddBlog() {
 
     return true;
   };
+  const navigate = useNavigate();
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (validateFormData()) {
       try {
-        const response = await axios.post((import.meta.env.VITE_API_PATH || '') + '/api/posts/', formData);
+        const response = isEdit
+          ? await api.patch(`/api/posts/${postId}`, formData)
+          : await api.post('/api/posts/', formData);
 
         if (response.status === 200) {
-          toast.success('Blog post successfully created!');
+          toast.success(isEdit ? 'Blog post successfully updated!' : 'Blog post successfully created!');
           navigate('/');
         } else {
           toast.error('Error: ' + response.data.message);
         }
       } catch (err: any) {
-        toast.error('Error: ' + err.message);
+        toast.error('Error: ' + (err.response?.data?.message || err.message));
       }
     }
   };
-  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!isEdit || !postId) return;
+
+    const loadPost = async () => {
+      try {
+        const response = await api.get(`/api/posts/${postId}`);
+        const post = response.data;
+        if (user && String(post.authorId) !== String(user.id)) {
+          toast.error('You can only edit your own posts.');
+          navigate('/');
+          return;
+        }
+        setFormData({
+          title: post.title || '',
+          authorName: post.authorName || '',
+          imageLink: post.imageLink || '',
+          categories: post.categories || [],
+          description: post.description || '',
+          isFeaturedPost: Boolean(post.isFeaturedPost),
+        });
+        setSelectedImage(post.imageLink || '');
+      } catch (error: any) {
+        toast.error(error.response?.data?.message || 'Unable to load post');
+        navigate('/');
+      }
+    };
+
+    loadPost();
+  }, [isEdit, postId, user, navigate]);
   const [isDarkMode, setIsDarkMode] = useState<boolean | null>(null);
   useEffect(() => {
     const storedTheme = localStorage.getItem('theme');
@@ -133,7 +169,7 @@ function AddBlog() {
             />
           </div>
           <h2 className="cursor-text text-lg font-semibold text-light-primary dark:text-dark-primary md:text-xl lg:text-2xl">
-            Create Blog
+            {isEdit ? 'Edit Blog' : 'Create Blog'}
           </h2>
         </div>
       </div>
@@ -250,7 +286,7 @@ function AddBlog() {
             type="submit"
             className="active:scale-click flex w-full items-center justify-center rounded-lg bg-light-primary px-12 py-3 text-base font-semibold text-light hover:bg-light-primary/80 dark:bg-dark-primary dark:text-dark-card dark:hover:bg-dark-secondary/80 md:mx-1 md:w-fit"
           >
-            Post blog
+            {isEdit ? 'Save changes' : 'Post blog'}
           </button>
         </form>
         <ModalComponent
