@@ -1,34 +1,37 @@
 import { Link, useNavigate } from 'react-router-dom';
-import AddGoogleIcon from '@/assets/svg/google-color-icon.svg';
-import AddGithubIcon from '@/assets/svg/github-icon.svg';
 import { useForm } from 'react-hook-form';
-import type { FieldValues } from 'react-hook-form';
 import { TSignInSchema, signInSchema } from '@/lib/types';
 import 'react-toastify/dist/ReactToastify.css';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'react-toastify';
+import { api } from '@/lib/api';
+import { useAuth } from '@/contexts/auth-context';
 
 function signin() {
   const navigate = useNavigate();
+  const { login } = useAuth();
 
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-    reset,
   } = useForm<TSignInSchema>({ resolver: zodResolver(signInSchema) });
 
-  const onSubmit = async (data: FieldValues) => {
-    if (data.email === 'abc@gamil.com') {
-      toast.error('Submitting form is failed');
-      return;
+  const onSubmit = async (data: TSignInSchema) => {
+    try {
+      const response = await api.post('/api/auth/email-password/signin', {
+        identifier: data.identifier,
+        password: data.password,
+      });
+      login(response.data.user, response.data.accessToken);
+      toast.success(response.data.message || 'Successfully signed in');
+      navigate('/');
+    } catch (error: unknown) {
+      const message =
+        (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Unable to sign in';
+      toast.error(message);
     }
-
-    // TODO: Server-side validation
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    reset();
-    navigate('/');
   };
 
   return (
@@ -44,13 +47,14 @@ function signin() {
         <form onSubmit={handleSubmit(onSubmit)} className="w-full md:w-3/4 lg:w-2/5">
           <div className="mb-2">
             <input
-              {...register('email')}
-              type="email"
-              placeholder="Email"
+              {...register('identifier')}
+              type="text"
+              autoComplete="username"
+              placeholder="Email or username"
               className="w-full rounded-lg bg-zinc-100 p-3 font-normal placeholder:text-sm placeholder:text-neutral-500"
             />
-            {errors.email && (
-              <p className="p-3 text-xs text-red-500">{`${errors.email.message}`}</p>
+            {errors.identifier && (
+              <p className="p-3 text-xs text-red-500">{`${errors.identifier.message}`}</p>
             )}
           </div>
 
@@ -82,25 +86,7 @@ function signin() {
               Sign up now
             </Link>
           </p>
-
-          <span>OR</span>
         </div>
-
-        <Link
-          to={'/google-auth'}
-          className="flex w-full items-center justify-center space-x-2 rounded-lg border-2 border-b-4  border-gray-300 p-3 text-center hover:bg-gray-50 md:w-3/4 lg:w-2/5"
-        >
-          <img className="h-4 w-6 pl-1 sm:h-5 sm:w-10" src={AddGoogleIcon} />
-          <span className="text-sm sm:text-base">Continue with Google</span>
-        </Link>
-
-        <Link
-          to={'/github-auth'}
-          className="flex w-full items-center justify-center space-x-2 rounded-lg border-2 border-b-4 border-gray-300 p-3 text-center hover:bg-gray-50 md:w-3/4 lg:w-2/5"
-        >
-          <img className="h-4 w-6 sm:h-5 sm:w-10" src={AddGithubIcon} />
-          <span className="text-sm sm:text-base">Continue with Github</span>
-        </Link>
       </div>
     </div>
   );

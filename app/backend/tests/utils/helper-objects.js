@@ -1,5 +1,10 @@
 import { validCategories } from '../../utils/constants';
 
+export const TEST_USER = {
+  _id: '507f1f77bcf86cd799439011',
+  name: 'Test User',
+};
+
 export const res = {
   json: jest.fn(),
   status: jest.fn().mockReturnThis(),
@@ -21,5 +26,6 @@ export const createRequestObject = (options = {}) => {
   return {
     body: options.body || {},
     params: options.params || {},
+    user: options.user !== undefined ? options.user : TEST_USER,
   };
 };

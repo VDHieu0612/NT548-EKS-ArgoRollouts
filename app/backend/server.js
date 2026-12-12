@@ -4,12 +4,10 @@ import cors from 'cors';
 import express from 'express';
 import client from 'prom-client';
 import connectDB from './config/db.js';
-import { PORT } from './config/utils.js';
 import authRouter from './routes/auth.js';
 import postsRouter from './routes/posts.js';
 
 const app = express();
-const port = PORT || 5000;
 const appVersion = process.env.APP_VERSION || '1.0.0';
 
 // ─── Prometheus Metrics ──────────────────────────────────────────────────────
@@ -73,10 +71,6 @@ app.use('/api/auth', authRouter);
 
 app.get('/', (req, res) => {
   res.send('Yay!! Backend of wanderlust app is now accessible');
-});
-
-app.listen(port, () => {
-  console.log(`Server is running on port ${port}`);
 });
 
 export default app;
