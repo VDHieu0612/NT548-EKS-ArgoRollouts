@@ -1,16 +1,16 @@
-import axios from 'axios';
 import { useEffect, useState } from 'react';
 import BlogFeed from '@/components/blog-feed';
 import PostCard from '@/components/post-card';
 import Post from '@/types/post-type';
 import { PostCardSkeleton } from '@/components/skeletons/post-card-skeleton';
 import Header from '@/layouts/header-layout';
+import { api } from '@/lib/api';
 function HomePage() {
   const [posts, setPosts] = useState<Post[]>([]);
 
   useEffect(() => {
-    axios
-      .get((import.meta.env.VITE_API_PATH || '') + '/api/posts')
+    api
+      .get('/api/posts')
       .then((response) => {
         setPosts(response.data);
       })

@@ -3,24 +3,27 @@ import navigateBackWhiteIcon from '@/assets/svg/navigate-back-white.svg';
 import formatPostTime from '@/utils/format-post-time';
 import CategoryPill from '@/components/category-pill';
 import { useEffect, useState } from 'react';
-import axios from 'axios';
+import { api } from '@/lib/api';
+import { useAuth } from '@/contexts/auth-context';
+import { toast } from 'react-toastify';
+import Post from '@/types/post-type';
 
 export default function DetailsPage() {
   const { state } = useLocation();
-  const [post, setPost] = useState(state?.post);
+  const [post, setPost] = useState<Post | undefined>(state?.post);
   const initialVal = post === undefined;
   const [loading, setIsLoading] = useState(initialVal);
   const { postId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isOwner = Boolean(user && post && String(post.authorId) === String(user.id));
 
   useEffect(() => {
     const getPostById = async () => {
       try {
-        await axios.get((import.meta.env.VITE_API_PATH || '') + `/api/posts/${postId}`).then((response) => {
-          console.log(response.data);
-          setIsLoading(false);
-          setPost(response.data);
-        });
+        const response = await api.get(`/api/posts/${postId}`);
+        setIsLoading(false);
+        setPost(response.data);
       } catch (error) {
         console.log(error);
       }
@@ -28,9 +31,26 @@ export default function DetailsPage() {
     if (post === undefined) {
       getPostById();
     }
-  }, [post]);
+  }, [post, postId]);
 
-  if (!loading)
+  const handleDelete = async () => {
+    if (!postId) return;
+    const confirmed = window.confirm('Delete this post? This cannot be undone.');
+    if (!confirmed) return;
+
+    try {
+      await api.delete(`/api/posts/${postId}`);
+      toast.success('Post deleted');
+      navigate('/');
+    } catch (error: unknown) {
+      const message =
+        (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Unable to delete post';
+      toast.error(message);
+    }
+  };
+
+  if (!loading && post)
     return (
       <div className="flex-grow bg-light dark:bg-dark">
         <div className="relative flex flex-col">
@@ -56,11 +76,27 @@ export default function DetailsPage() {
             <p className="text-xs text-dark-secondary/80 md:text-sm">
               {formatPostTime(post.timeOfPost)}
             </p>
+            {isOwner && (
+              <div className="mt-4 flex gap-2">
+                <button
+                  className="rounded border border-slate-50 px-3 py-1 text-sm hover:bg-slate-500/25"
+                  onClick={() => navigate(`/edit-blog/${post._id}`)}
+                >
+                  Edit
+                </button>
+                <button
+                  className="rounded border border-red-300 px-3 py-1 text-sm text-red-200 hover:bg-red-500/25"
+                  onClick={handleDelete}
+                >
+                  Delete
+                </button>
+              </div>
+            )}
           </div>
         </div>
         <div className="mx-auto flex max-w-4xl flex-col items-center gap-y-4 px-4 py-10">
           <div>
-            <p className="leading-7 text-light-secondary dark:text-dark-secondary md:text-lg">
+            <p className="w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-7 text-light-secondary dark:text-dark-secondary md:text-lg">
               {post.description}
             </p>
           </div>

@@ -2,6 +2,8 @@ FROM node:20-alpine
 
 WORKDIR /app
 
+ENV DEMO_BACKEND_FAILURE=true
+
 COPY package*.json ./
 RUN npm ci --omit=dev
 
@@ -12,4 +14,4 @@ USER node
 
 EXPOSE 5000
 
-CMD ["node", "server.js"]
+CMD ["node", "start.js"]

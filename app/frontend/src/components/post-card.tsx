@@ -28,10 +28,10 @@ export default function PostCard({ post, testId = 'postcard' }: { post: Post } &
           <div className="mb-1 text-xs text-light-info dark:text-dark-info">
             {post.authorName} • {formatPostTime(post.timeOfPost)}
           </div>
-          <h2 className="mb-2 line-clamp-1 text-base font-semibold text-light-title dark:text-dark-title">
+          <h2 className="mb-2 line-clamp-1 [overflow-wrap:anywhere] text-base font-semibold text-light-title dark:text-dark-title">
             {post.title}
           </h2>
-          <p className="line-clamp-2 text-sm text-light-description dark:text-dark-description">
+          <p className="line-clamp-2 [overflow-wrap:anywhere] text-sm text-light-description dark:text-dark-description">
             {post.description}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
