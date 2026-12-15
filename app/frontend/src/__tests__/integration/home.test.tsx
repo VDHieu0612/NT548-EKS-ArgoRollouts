@@ -2,6 +2,7 @@ import HomePage from '@/pages/home-page';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserRouter } from 'react-router-dom';
+import { AuthProvider } from '@/contexts/auth-context';
 
 const mockedUseNavigate = jest.fn();
 
@@ -19,9 +20,11 @@ describe('Integration Test: Home Route', () => {
   test('Home Route: Renders home page', async () => {
     //ARRANGE
     render(
-      <BrowserRouter>
-        <HomePage />
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <HomePage />
+        </BrowserRouter>
+      </AuthProvider>
     );
 
     //ACT
@@ -42,9 +45,11 @@ describe('Integration Test: Home Route', () => {
   test('Home Route: Verify navigation on create post button click', async () => {
     //ARRANGE
     render(
-      <BrowserRouter>
-        <HomePage />
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <HomePage />
+        </BrowserRouter>
+      </AuthProvider>
     );
     const createPost = screen.getByRole('button', {
       name: /Create post/i,
@@ -62,9 +67,11 @@ describe('Integration Test: Home Route', () => {
   test('Home Route: Verify filtered posts render on category button click', async () => {
     //ARRANGE
     render(
-      <BrowserRouter>
-        <HomePage />
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <HomePage />
+        </BrowserRouter>
+      </AuthProvider>
     );
 
     //ACT
@@ -85,9 +92,11 @@ describe('Integration Test: Home Route', () => {
   test('Home Route: Verify navigation on post card click under Featured Posts section', async () => {
     //ARRANGE
     render(
-      <BrowserRouter>
-        <HomePage />
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <HomePage />
+        </BrowserRouter>
+      </AuthProvider>
     );
     //ACT
     //ASSERT
@@ -99,9 +108,11 @@ describe('Integration Test: Home Route', () => {
   test('Home Route: Verify render of post card under All Post section', async () => {
     //ARRANGE
     render(
-      <BrowserRouter>
-        <HomePage />
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <HomePage />
+        </BrowserRouter>
+      </AuthProvider>
     );
     //ACT
     //ASSERT
@@ -110,9 +121,11 @@ describe('Integration Test: Home Route', () => {
   test('Home Route: Verify navigation on post card click under All Posts section', async () => {
     //ARRANGE
     render(
-      <BrowserRouter>
-        <HomePage />
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <HomePage />
+        </BrowserRouter>
+      </AuthProvider>
     );
     //ACT
     //ASSERT

@@ -1,13 +1,22 @@
 import { Schema, model } from 'mongoose';
+import normalizeEmail from '../utils/normalize-email.js';
 
 const userSchema = new Schema({
   name: {
     type: String,
     required: [true, 'User name is required.'],
   },
+  username: {
+    type: String,
+    trim: true,
+    unique: true,
+    sparse: true,
+  },
   email: {
     type: String,
     required: [true, 'Email is required.'],
+    set: normalizeEmail,
+    unique: true,
   },
   password: {
     type: String,

@@ -10,10 +10,39 @@ afterAll(async () => {
 });
 
 let postId;
+let ownerToken;
+let otherToken;
 const invalidPostId = '609c16c69405b14574c99999';
+
+const signup = (name, email) =>
+  request(server).post('/api/auth/email-password/signup').send({
+    username: `${name}-${email.split('@')[0]}`,
+    email,
+    password: 'password123',
+  });
+
+const authHeader = (token) => ({ Authorization: `Bearer ${token}` });
+
+beforeAll(async () => {
+  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const owner = await signup('Post Owner', `owner-${suffix}@example.com`);
+  const other = await signup('Other User', `other-${suffix}@example.com`);
+  ownerToken = owner.body.accessToken;
+  otherToken = other.body.accessToken;
+});
+
 describe('Integration Tests: Post creation', () => {
-  it('Post creation: Success - All fields are valid', async () => {
+  it('Post creation: Failure - Missing token', async () => {
     const response = await request(server).post('/api/posts').send(createPostObject());
+
+    expect(response.status).toBe(HTTP_STATUS.UNAUTHORIZED);
+  });
+
+  it('Post creation: Success - All fields are valid', async () => {
+    const response = await request(server)
+      .post('/api/posts')
+      .set(authHeader(ownerToken))
+      .send(createPostObject());
     postId = response.body._id;
     const fetchedPost = await Post.findById(postId);
 
@@ -26,7 +55,10 @@ describe('Integration Tests: Post creation', () => {
   it('Post creation: Failure - Missing required fields', async () => {
     const postObject = createPostObject();
     delete postObject.title;
-    const response = await request(server).post('/api/posts').send(postObject);
+    const response = await request(server)
+      .post('/api/posts')
+      .set(authHeader(ownerToken))
+      .send(postObject);
 
     expect(JSON.parse(response.text)).toEqual({ message: RESPONSE_MESSAGES.COMMON.REQUIRED_FIELDS });
     expect(response.status).toBe(HTTP_STATUS.BAD_REQUEST);
@@ -36,7 +68,10 @@ describe('Integration Tests: Post creation', () => {
     const postObject = createPostObject({
       categories: [validCategories[0], validCategories[1], validCategories[2], validCategories[3]],
     });
-    const response = await request(server).post('/api/posts').send(postObject);
+    const response = await request(server)
+      .post('/api/posts')
+      .set(authHeader(ownerToken))
+      .send(postObject);
 
     expect(JSON.parse(response.text)).toEqual({
       message: RESPONSE_MESSAGES.POSTS.MAX_CATEGORIES,
@@ -48,7 +83,10 @@ describe('Integration Tests: Post creation', () => {
     const postObject = createPostObject({
       imageLink: 'https://www.invalid-image.gif',
     });
-    const response = await request(server).post('/api/posts').send(postObject);
+    const response = await request(server)
+      .post('/api/posts')
+      .set(authHeader(ownerToken))
+      .send(postObject);
 
     expect(JSON.parse(response.text)).toEqual({
       message: RESPONSE_MESSAGES.POSTS.INVALID_IMAGE_URL,
@@ -61,7 +99,10 @@ describe('Integration Tests: Post creation', () => {
     jest.spyOn(Post.prototype, 'save').mockRejectedValueOnce(new Error(RESPONSE_MESSAGES.COMMON.INTERNAL_SERVER_ERROR));
 
     const postObject = createPostObject();
-    const response = await request(server).post('/api/posts').send(postObject);
+    const response = await request(server)
+      .post('/api/posts')
+      .set(authHeader(ownerToken))
+      .send(postObject);
 
     expect(response.status).toBe(HTTP_STATUS.INTERNAL_SERVER_ERROR);
     expect(JSON.parse(response.text)).toEqual({ message: RESPONSE_MESSAGES.COMMON.INTERNAL_SERVER_ERROR });
@@ -111,11 +152,29 @@ describe('Integration Tests: Get all latest posts', () => {
   });
 });
 describe('Integration Tests: Update Post', () => {
+  it('Update Post: Failure - Missing token', async () => {
+    const response = await request(server)
+      .patch(`/api/posts/${postId}`)
+      .send(createPostObject({ title: 'Updated Post' }));
+
+    expect(response.status).toBe(HTTP_STATUS.UNAUTHORIZED);
+  });
+
+  it('Update Post: Failure - Other user is forbidden', async () => {
+    const response = await request(server)
+      .patch(`/api/posts/${postId}`)
+      .set(authHeader(otherToken))
+      .send(createPostObject({ title: 'Hijacked Post' }));
+
+    expect(response.status).toBe(HTTP_STATUS.FORBIDDEN);
+  });
+
   it('Update Post: Success - Update Post of existing ID', async () => {
     let updatedPost;
 
     const response = await request(server)
       .patch(`/api/posts/${postId}`)
+      .set(authHeader(ownerToken))
       .send(createPostObject({ title: 'Updated Post' }));
     updatedPost = await Post.findById(postId);
 
@@ -127,6 +186,7 @@ describe('Integration Tests: Update Post', () => {
   it('Update Post: Failure - Invalid post ID', async () => {
     const response = await request(server)
       .patch(`/api/posts/${invalidPostId}`)
+      .set(authHeader(ownerToken))
       .send(createPostObject({ title: 'Updated Post' }));
 
     expect(response.status).toBe(HTTP_STATUS.NOT_FOUND);
@@ -136,10 +196,26 @@ describe('Integration Tests: Update Post', () => {
   });
 });
 describe('Integration Tests: Delete Post', () => {
+  it('Delete Post: Failure - Missing token', async () => {
+    const response = await request(server).delete(`/api/posts/${postId}`);
+
+    expect(response.status).toBe(HTTP_STATUS.UNAUTHORIZED);
+  });
+
+  it('Delete Post: Failure - Other user is forbidden', async () => {
+    const response = await request(server)
+      .delete(`/api/posts/${postId}`)
+      .set(authHeader(otherToken));
+
+    expect(response.status).toBe(HTTP_STATUS.FORBIDDEN);
+  });
+
   it('Delete Post: Success - Removing Post with specific ID', async () => {
     let deletedPost;
 
-    const response = await request(server).delete(`/api/posts/${postId}`);
+    const response = await request(server)
+      .delete(`/api/posts/${postId}`)
+      .set(authHeader(ownerToken));
 
     deletedPost = await Post.findById(postId);
 
@@ -149,7 +225,9 @@ describe('Integration Tests: Delete Post', () => {
   });
 
   it('Delete Post: Failure - Invalid post ID', async () => {
-    const response = await request(server).delete(`/api/posts/${invalidPostId}`);
+    const response = await request(server)
+      .delete(`/api/posts/${invalidPostId}`)
+      .set(authHeader(ownerToken));
 
     expect(response.status).toBe(HTTP_STATUS.NOT_FOUND);
     expect(JSON.parse(response.text)).toEqual({

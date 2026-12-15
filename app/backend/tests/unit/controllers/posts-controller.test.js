@@ -6,11 +6,12 @@ import {
   getLatestPostsHandler,
   getPostByCategoryHandler,
   getPostByIdHandler,
+  searchPostsHandler,
   updatePostHandler,
 } from '../../../controllers/posts-controller.js';
 import Post from '../../../models/post.js';
 import { validCategories, HTTP_STATUS, RESPONSE_MESSAGES } from '../../../utils/constants.js';
-import { createPostObject, createRequestObject, res } from '../../utils/helper-objects.js';
+import { createPostObject, createRequestObject, res, TEST_USER } from '../../utils/helper-objects.js';
 
 jest.mock('../../../models/post.js', () => ({
   __esModule: true,
@@ -29,7 +30,15 @@ describe('createPostHandler', () => {
     await createPostHandler(req, res);
 
     expect(Post).toHaveBeenCalledTimes(1);
-    expect(Post).toHaveBeenCalledWith(postObject);
+    expect(Post).toHaveBeenCalledWith({
+      title: postObject.title,
+      authorName: postObject.authorName,
+      authorId: TEST_USER._id,
+      imageLink: postObject.imageLink,
+      description: postObject.description,
+      categories: postObject.categories,
+      isFeaturedPost: postObject.isFeaturedPost,
+    });
     expect(res.status).toHaveBeenCalledWith(HTTP_STATUS.OK);
     expect(res.json).toHaveBeenCalledWith(postObject);
   });
@@ -189,6 +198,110 @@ describe('getPostByCategoryHandler', () => {
   });
 });
 
+describe('searchPostsHandler', () => {
+  const createSearchResponse = () => {
+    const response = {
+      status: jest.fn(),
+      json: jest.fn(),
+    };
+    response.status.mockReturnValue(response);
+    response.json.mockReturnValue(response);
+    return response;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('searches title, author, and description without requiring a category', async () => {
+    const posts = [createPostObject()];
+    Post.find.mockResolvedValueOnce(posts);
+    const response = createSearchResponse();
+
+    await searchPostsHandler(
+      { query: { q: '  summer  ' } },
+      response
+    );
+
+    const filter = Post.find.mock.calls[0][0];
+    expect(filter.$or).toHaveLength(3);
+    expect(filter.$or.map((field) => Object.keys(field)[0])).toEqual([
+      'title',
+      'authorName',
+      'description',
+    ]);
+    expect(filter.$or[0].title.source).toBe('summer');
+    expect(filter.$or[0].title.flags).toBe('i');
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.OK);
+    expect(response.json).toHaveBeenCalledWith(posts);
+  });
+
+  it('combines a partial search with the selected category', async () => {
+    Post.find.mockResolvedValueOnce([]);
+    const response = createSearchResponse();
+
+    await searchPostsHandler(
+      { query: { q: 'hiking', category: validCategories[1] } },
+      response
+    );
+
+    expect(Post.find).toHaveBeenCalledWith({
+      $and: [
+        {
+          $or: [
+            { title: expect.any(RegExp) },
+            { authorName: expect.any(RegExp) },
+            { description: expect.any(RegExp) },
+          ],
+        },
+        { categories: validCategories[1] },
+      ],
+    });
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.OK);
+    expect(response.json).toHaveBeenCalledWith([]);
+  });
+
+  it('escapes regex special characters in the search term', async () => {
+    Post.find.mockResolvedValueOnce([]);
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: 'a.*[b]' } }, response);
+
+    expect(Post.find.mock.calls[0][0].$or[0].title.source).toBe('a\\.\\*\\[b\\]');
+  });
+
+  it('rejects a missing search term', async () => {
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: '  ' } }, response);
+
+    expect(Post.find).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.BAD_REQUEST);
+  });
+
+  it('rejects an invalid category', async () => {
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: 'hiking', category: 'Unknown' } }, response);
+
+    expect(Post.find).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.BAD_REQUEST);
+    expect(response.json).toHaveBeenCalledWith({
+      message: RESPONSE_MESSAGES.POSTS.INVALID_CATEGORY,
+    });
+  });
+
+  it('returns an internal server error when the database query fails', async () => {
+    Post.find.mockRejectedValueOnce(new Error('database unavailable'));
+    const response = createSearchResponse();
+
+    await searchPostsHandler({ query: { q: 'hiking' } }, response);
+
+    expect(response.status).toHaveBeenCalledWith(HTTP_STATUS.INTERNAL_SERVER_ERROR);
+    expect(response.json).toHaveBeenCalledWith({ message: 'database unavailable' });
+  });
+});
+
 describe('getLatestPostsHandler', () => {
   it('Get latest posts: Success - Retrieving most recent posts list', async () => {
     const req = createRequestObject();
@@ -267,9 +380,8 @@ describe('updatePostHandler', () => {
       body: { title: 'Updated Post' },
     });
 
-    const mockPost = createPostObject({ _id: '6910293383', title: 'Updated Post' });
-
-    // Mock the behavior of Post.findByIdAndUpdate
+    const mockPost = createPostObject({ _id: '6910293383', title: 'Updated Post', authorId: TEST_USER._id });
+    Post.findById = jest.fn().mockResolvedValueOnce({ _id: '6910293383', authorId: TEST_USER._id });
     Post.findByIdAndUpdate = jest.fn().mockResolvedValueOnce(mockPost);
 
     await updatePostHandler(req, res);
@@ -284,8 +396,7 @@ describe('updatePostHandler', () => {
       body: { title: 'Updated Post' },
     });
 
-    // Mock the behavior of Post.findByIdAndUpdate
-    Post.findByIdAndUpdate = jest.fn().mockResolvedValueOnce(null);
+    Post.findById = jest.fn().mockResolvedValueOnce(null);
 
     await updatePostHandler(req, res);
 
@@ -293,13 +404,26 @@ describe('updatePostHandler', () => {
     expect(res.json).toHaveBeenCalledWith({ message: RESPONSE_MESSAGES.POSTS.NOT_FOUND });
   });
 
+  it('Update post: Failure - Forbidden for non-owner', async () => {
+    const req = createRequestObject({
+      params: { id: '6910293383' },
+      body: { title: 'Updated Post' },
+    });
+
+    Post.findById = jest.fn().mockResolvedValueOnce({ _id: '6910293383', authorId: 'other-user-id' });
+
+    await updatePostHandler(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(HTTP_STATUS.FORBIDDEN);
+    expect(res.json).toHaveBeenCalledWith({ message: RESPONSE_MESSAGES.USERS.FORBIDDEN });
+  });
+
   it('Update post: Failure - Internal Server Error', async () => {
     const req = createRequestObject({
       params: { id: '6910293383' },
       body: { title: 'Updated Post' },
     });
-    // Mock the behavior of Post.findByIdAndUpdate
-    Post.findByIdAndUpdate = jest.fn().mockRejectedValueOnce(new Error(RESPONSE_MESSAGES.COMMON.INTERNAL_SERVER_ERROR));
+    Post.findById = jest.fn().mockRejectedValueOnce(new Error(RESPONSE_MESSAGES.COMMON.INTERNAL_SERVER_ERROR));
 
     await updatePostHandler(req, res);
 
@@ -312,10 +436,8 @@ describe('deletePostByIdHandler', () => {
   it('Delete Post: Success - Removing Post with specified ID', async () => {
     const req = createRequestObject({ params: { id: '6910293383' } });
 
-    const mockPost = createPostObject({ _id: '6910293383' });
-
-    // Mock the behavior of Post.findByIdAndRemove
-    Post.findByIdAndDelete = jest.fn().mockResolvedValueOnce(mockPost);
+    Post.findById = jest.fn().mockResolvedValueOnce({ _id: '6910293383', authorId: TEST_USER._id });
+    Post.findByIdAndDelete = jest.fn().mockResolvedValueOnce({ _id: '6910293383' });
 
     await deletePostByIdHandler(req, res);
 
@@ -328,8 +450,7 @@ describe('deletePostByIdHandler', () => {
   it('Delete Post: Failure - Post not found (Specified post ID is invalid)', async () => {
     const req = createRequestObject({ params: { id: '6910293383' } });
 
-    // Mock the behavior of Post.findByIdAndRemove
-    Post.findByIdAndDelete = jest.fn().mockResolvedValueOnce(null);
+    Post.findById = jest.fn().mockResolvedValueOnce(null);
 
     await deletePostByIdHandler(req, res);
 
@@ -337,11 +458,21 @@ describe('deletePostByIdHandler', () => {
     expect(res.json).toHaveBeenCalledWith({ message: RESPONSE_MESSAGES.POSTS.NOT_FOUND });
   });
 
+  it('Delete Post: Failure - Forbidden for non-owner', async () => {
+    const req = createRequestObject({ params: { id: '6910293383' } });
+
+    Post.findById = jest.fn().mockResolvedValueOnce({ _id: '6910293383', authorId: 'other-user-id' });
+
+    await deletePostByIdHandler(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(HTTP_STATUS.FORBIDDEN);
+    expect(res.json).toHaveBeenCalledWith({ message: RESPONSE_MESSAGES.USERS.FORBIDDEN });
+  });
+
   it('Delete Post: Failure - Internal Server Error', async () => {
     const req = createRequestObject({ params: { id: '6910293383' } });
 
-    // Mock the behavior of Post.findByIdAndRemove
-    Post.findByIdAndDelete = jest.fn().mockRejectedValueOnce(new Error(RESPONSE_MESSAGES.COMMON.INTERNAL_SERVER_ERROR));
+    Post.findById = jest.fn().mockRejectedValueOnce(new Error(RESPONSE_MESSAGES.COMMON.INTERNAL_SERVER_ERROR));
 
     await deletePostByIdHandler(req, res);
 

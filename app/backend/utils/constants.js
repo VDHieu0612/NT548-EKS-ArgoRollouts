@@ -13,6 +13,7 @@ export const HTTP_STATUS = {
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
+  CONFLICT: 409,
   INTERNAL_SERVER_ERROR: 500,
 };
 export const RESPONSE_MESSAGES = {
@@ -33,9 +34,13 @@ export const RESPONSE_MESSAGES = {
     SIGNED_IN: 'Successfully signed in',
     SIGNED_OUT: 'Successfully signed out',
     EMAIL_ALREADY_IN_USE: 'Email have been already used.',
+    USERNAME_ALREADY_IN_USE: 'Username have been already used.',
     USER_NOT_EXISTS: "User don't exist",
     AUTH_CODE_NOT_FOUND: 'Something went wrong',
     INVALID_PASSWORD: 'Invalid password.',
+    UNAUTHORIZED: 'Authentication required.',
+    INVALID_TOKEN: 'Invalid or expired token.',
+    FORBIDDEN: 'You do not have permission to perform this action.',
   },
 };
 

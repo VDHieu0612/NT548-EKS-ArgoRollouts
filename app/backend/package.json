@@ -16,12 +16,13 @@
   },
   "scripts": {
     "test": "jest  --detectOpenHandles --verbose --coverage ",
-    "start": "nodemon server.js",
+    "start": "nodemon start.js",
     "check": "prettier --check .",
     "format": "prettier --write .",
     "vercel-build": "echo yay"
   },
   "jest": {
+    "setupFiles": ["./tests/setup-env.js"],
     "globalTeardown": "./tests/teardown.js",
     "transform": {
       "^.+\\.js?$": "babel-jest"

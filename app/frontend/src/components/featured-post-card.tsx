@@ -25,7 +25,7 @@ export default function FeaturedPostCard({
         />
       </div>
       <div className="flex h-full w-full flex-col gap-2 p-3 sm:w-2/3">
-        <div className="line-clamp-1 text-base font-semibold text-light-title dark:text-dark-title">
+        <div className="line-clamp-1 [overflow-wrap:anywhere] text-base font-semibold text-light-title dark:text-dark-title">
           {post.title}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -34,7 +34,7 @@ export default function FeaturedPostCard({
           ))}
         </div>
         <div className="line-clamp-2 sm:line-clamp-3">
-          <p className="overflow-ellipsis text-light-description dark:text-dark-description">
+          <p className="overflow-ellipsis [overflow-wrap:anywhere] text-light-description dark:text-dark-description">
             {post.description}
           </p>
         </div>
