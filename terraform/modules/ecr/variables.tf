@@ -13,7 +13,7 @@ variable "environment" {
 variable "repository_names" {
   description = "Danh sách tên các ECR repositories cần tạo"
   type        = list(string)
-  default     = ["app"]
+  default     = ["frontend", "backend"]
 }
 
 variable "image_tag_mutability" {
