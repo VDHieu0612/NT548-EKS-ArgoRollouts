@@ -55,6 +55,14 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', version: appVersion, timestamp: new Date().toISOString() });
 });
 
+app.get('/api/version', (req, res) => {
+  res.status(200).json({
+    service: 'wanderlust-backend',
+    release: 'v2-canary',
+    version: appVersion,
+  });
+});
+
 app.get('/metrics', async (req, res) => {
   res.set('Content-Type', register.contentType);
   res.end(await register.metrics());
