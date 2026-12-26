@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: 536202634095.dkr.ecr.us-east-1.amazonaws.com/nt548/backend:bf8be2d5e7c60cb76c2314e77402c106e7193403
+          image: 536202634095.dkr.ecr.us-east-1.amazonaws.com/nt548/backend:98c8aa16920b62462b80bc5414cfabe15e79484f
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
