@@ -1,12 +1,18 @@
 function hero() {
   return (
     <div className="mb-8 flex max-w-3xl flex-1 flex-col justify-end text-slate-50">
-      <h1 className="cursor-text text-xl font-bold md:text-4xl">Journey Beyond Horizons</h1>
-      <p className="my-4 cursor-text text-base md:text-lg">
-        Dive into the world of travel with stories that transport you to far-off lands. Adventure
-        awaits around every corner. It's time to explore the world!
+      <span className="mb-4 w-fit rounded-full border border-white/50 bg-white/15 px-4 py-1 text-xs font-bold uppercase tracking-[0.2em] backdrop-blur-sm">
+        Wanderlust | Experience V2
+      </span>
+      <h1 className="cursor-text text-3xl font-extrabold leading-tight md:text-5xl">
+        Find the place that moves you.
+      </h1>
+      <p className="my-4 max-w-2xl cursor-text text-base leading-relaxed md:text-lg">
+        New journeys, local stories, and unforgettable views - your next adventure starts here.
       </p>
-      <div className="cursor-text text-sm font-semibold md:text-xl">Let's go!</div>
+      <div className="cursor-text text-sm font-semibold uppercase tracking-widest md:text-base">
+        Explore somewhere new
+      </div>
     </div>
   );
 }
